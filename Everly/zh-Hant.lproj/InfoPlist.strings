@@ -1,0 +1,8 @@
+"NSCameraUsageDescription" = "用於拍攝你主動傳送的圖片。";
+"NSPhotoLibraryUsageDescription" = "用於選擇你主動傳送或發佈的照片。";
+"NSPhotoLibraryAddUsageDescription" = "用於將你選擇儲存的生成圖片加入照片圖庫。";
+"NSMicrophoneUsageDescription" = "用於錄製語音訊息和你主動發起的語音通話。";
+"NSLocationWhenInUseUsageDescription" = "用於在你授權時取得城市層級位置與當地天氣。";
+"NSCalendarsFullAccessUsageDescription" = "用於讀取你授權的近期行程時間與標題。";
+"NSHealthShareUsageDescription" = "用於讀取你授權的當天步數、睡眠與運動摘要。";
+"NSLocalNetworkUsageDescription" = "用於連接你區域網路內的模型服務。";

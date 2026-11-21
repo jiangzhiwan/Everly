@@ -1,0 +1,8 @@
+"NSCameraUsageDescription" = "用于拍摄你主动发送的图片。";
+"NSPhotoLibraryUsageDescription" = "用于选择你主动发送或发布的照片。";
+"NSPhotoLibraryAddUsageDescription" = "用于将你选择保存的生成图片添加到照片图库。";
+"NSMicrophoneUsageDescription" = "用于录制语音消息和你主动发起的语音通话。";
+"NSLocationWhenInUseUsageDescription" = "用于在你授权时获取城市级位置和当地天气。";
+"NSCalendarsFullAccessUsageDescription" = "用于读取你授权的近期日程时间和标题。";
+"NSHealthShareUsageDescription" = "用于读取你授权的当天步数、睡眠和锻炼摘要。";
+"NSLocalNetworkUsageDescription" = "用于连接你局域网内的模型服务。";

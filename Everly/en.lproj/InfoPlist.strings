@@ -1,0 +1,8 @@
+"NSCameraUsageDescription" = "Use the camera to take images you choose to send.";
+"NSPhotoLibraryUsageDescription" = "Choose photos you want to send or post.";
+"NSPhotoLibraryAddUsageDescription" = "Add generated images you choose to save to your photo library.";
+"NSMicrophoneUsageDescription" = "Record voice messages and voice calls you choose to start.";
+"NSLocationWhenInUseUsageDescription" = "Access your city-level location and local weather when you allow it.";
+"NSCalendarsFullAccessUsageDescription" = "Read the times and titles of recent events you authorize.";
+"NSHealthShareUsageDescription" = "Read the daily step, sleep, and workout summaries you authorize.";
+"NSLocalNetworkUsageDescription" = "Connect to model services on your local network.";

@@ -1,0 +1,907 @@
+import SwiftUI
+
+#if os(iOS)
+import UIKit
+#endif
+
+/// Shared drawing tokens for the hand-built Everly controls.
+public enum EverlyKitTheme {
+    public static let canvas = Color(red: 0.985, green: 0.972, blue: 0.965)
+    public static let surface = Color.white.opacity(0.9)
+    public static let surfaceStrong = Color(red: 0.99, green: 0.87, blue: 0.91)
+    public static let ink = Color(red: 0.24, green: 0.23, blue: 0.31)
+    public static let muted = Color(red: 0.50, green: 0.48, blue: 0.58)
+    public static let rose = Color(red: 0.98, green: 0.38, blue: 0.57)
+    public static let blue = Color(red: 0.32, green: 0.55, blue: 0.92)
+    public static let mint = Color(red: 0.25, green: 0.68, blue: 0.59)
+    public static let destructive = Color(red: 0.79, green: 0.23, blue: 0.24)
+    public static let border = Color(red: 0.74, green: 0.86, blue: 1.0)
+}
+
+public enum EverlyKitMetrics {
+    public static let controlHeight: CGFloat = 44
+    public static let controlRadius: CGFloat = 10
+    public static let minimumTapSize: CGFloat = 44
+    public static let segmentedDragThreshold: CGFloat = 8
+}
+
+/// Motion tokens shared by every interactive EverlyKit surface.
+public enum EverlyKitMotion {
+    public static let press = Animation.easeOut(duration: 0.14)
+    public static let control = Animation.easeInOut(duration: 0.2)
+    public static let selection = Animation.spring(response: 0.24, dampingFraction: 0.82)
+    public static let value = Animation.easeOut(duration: 0.18)
+    public static let calendar = Animation.easeInOut(duration: 0.24)
+    public static let progress = Animation.linear(duration: 0.8)
+}
+
+private struct EverlyControlShape: Shape {
+    var radius: CGFloat = EverlyKitMetrics.controlRadius
+
+    func path(in rect: CGRect) -> Path {
+        RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: rect)
+    }
+}
+
+private struct EverlyControlChrome: ViewModifier {
+    var fill: Color = EverlyKitTheme.surface
+    var stroke: Color = EverlyKitTheme.border
+    var isFocused = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(EverlyControlShape().fill(fill))
+            .overlay {
+                EverlyControlShape()
+                    .stroke(stroke.opacity(isFocused ? 1 : 0.72), lineWidth: isFocused ? 1.4 : 0.8)
+            }
+            .animation(EverlyKitMotion.control, value: isFocused)
+    }
+}
+
+/// A button whose background, pressed state and icon treatment are drawn by EverlyKit.
+public struct EverlyButton<Label: View>: View {
+    public enum Role { case normal, prominent, destructive, quiet }
+
+    private let role: Role
+    private let action: () -> Void
+    private let label: Label
+
+    public init(role: Role = .normal, action: @escaping () -> Void, @ViewBuilder label: () -> Label) {
+        self.role = role
+        self.action = action
+        self.label = label()
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            label
+                .font(.body.weight(.semibold))
+                .foregroundStyle(foreground)
+                .frame(minHeight: EverlyKitMetrics.controlHeight)
+                .frame(maxWidth: role == .quiet ? nil : .infinity)
+                .padding(.horizontal, 16)
+                .background(background)
+                .clipShape(EverlyControlShape(radius: role == .quiet ? 8 : EverlyKitMetrics.controlRadius))
+                .overlay {
+                    if role != .quiet {
+                        EverlyControlShape(radius: EverlyKitMetrics.controlRadius)
+                            .stroke(border, lineWidth: role == .prominent ? 0 : 0.8)
+                    }
+                }
+        }
+        .buttonStyle(EverlyKitPressStyle())
+    }
+
+    private var foreground: Color {
+        switch role {
+        case .prominent: .white
+        case .destructive: EverlyKitTheme.destructive
+        case .normal, .quiet: EverlyKitTheme.ink
+        }
+    }
+
+    private var background: Color {
+        switch role {
+        case .prominent: EverlyKitTheme.blue
+        case .destructive: EverlyKitTheme.destructive.opacity(0.11)
+        case .normal: EverlyKitTheme.surface
+        case .quiet: .clear
+        }
+    }
+
+    private var border: Color {
+        switch role {
+        case .destructive: EverlyKitTheme.destructive.opacity(0.26)
+        default: EverlyKitTheme.border.opacity(0.75)
+        }
+    }
+}
+
+/// A layout-neutral pressable wrapper for rows that provide their own chrome.
+public struct EverlyPressable<Label: View>: View {
+    private let action: () -> Void
+    private let label: Label
+    private let accessibilityIdentifier: String?
+
+    public init(action: @escaping () -> Void, accessibilityIdentifier: String? = nil, @ViewBuilder label: () -> Label) {
+        self.action = action
+        self.label = label()
+        self.accessibilityIdentifier = accessibilityIdentifier
+    }
+
+    public var body: some View {
+        Button(action: action) { label }
+            .buttonStyle(EverlyKitPressStyle())
+            .frame(minHeight: EverlyKitMetrics.minimumTapSize, alignment: .leading)
+            .contentShape(Rectangle())
+            .applyAccessibilityIdentifier(accessibilityIdentifier)
+    }
+}
+
+/// Icon-only control with a stable 44pt hit target.
+public struct EverlyIconButton: View {
+    private let systemName: String
+    private let accessibilityLabel: String
+    private let tint: Color
+    private let action: () -> Void
+
+    public init(systemName: String, accessibilityLabel: String, tint: Color = EverlyKitTheme.ink, action: @escaping () -> Void) {
+        self.systemName = systemName
+        self.accessibilityLabel = accessibilityLabel
+        self.tint = tint
+        self.action = action
+    }
+
+    public init(icon: String, accessibilityLabel: String, tint: Color = EverlyKitTheme.ink, action: @escaping () -> Void) {
+        self.init(systemName: icon, accessibilityLabel: accessibilityLabel, tint: tint, action: action)
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(tint)
+                .frame(width: EverlyKitMetrics.minimumTapSize, height: EverlyKitMetrics.minimumTapSize)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(EverlyKitPressStyle())
+        .accessibilityLabel(Text(LocalizedStringKey(accessibilityLabel), bundle: .main))
+    }
+}
+
+/// Custom chrome around the system text input bridge. The native editor is kept
+/// only as the accessibility/IME bridge; every visible surface is drawn here.
+public struct EverlyTextField: View {
+    @Binding private var text: String
+    private let placeholder: String
+    private let title: String?
+    private let isSecure: Bool
+    private let axis: Axis
+    private let submitLabel: SubmitLabel
+    @FocusState private var focused: Bool
+
+    public init(_ title: String? = nil, placeholder: String = "", text: Binding<String>, isSecure: Bool = false, axis: Axis = .horizontal, submitLabel: SubmitLabel = .return) {
+        self.title = title
+        self.placeholder = placeholder
+        self._text = text
+        self.isSecure = isSecure
+        self.axis = axis
+        self.submitLabel = submitLabel
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let title, !title.isEmpty {
+                Text(title).font(.caption.weight(.semibold)).foregroundStyle(EverlyKitTheme.muted)
+            }
+            HStack(spacing: 8) {
+                Group {
+                    if isSecure {
+                        #if os(iOS)
+                        SecureField(placeholder, text: $text).submitLabel(submitLabel)
+                        #else
+                        SecureField(placeholder, text: $text)
+                        #endif
+                    } else {
+                        #if os(iOS)
+                        TextField(placeholder, text: $text, axis: axis).submitLabel(submitLabel)
+                        #else
+                        TextField(placeholder, text: $text, axis: axis)
+                        #endif
+                    }
+                }
+                .foregroundStyle(EverlyKitTheme.ink)
+                .focused($focused)
+                if !text.isEmpty {
+                    EverlyIconButton(systemName: "xmark.circle.fill", accessibilityLabel: "清除", tint: EverlyKitTheme.muted) {
+                        text = ""
+                    }
+                    .frame(width: 30, height: 30)
+                    .transition(.scale(scale: 0.72).combined(with: .opacity))
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: axis == .vertical ? 84 : EverlyKitMetrics.controlHeight)
+            .modifier(EverlyControlChrome(isFocused: focused))
+            .animation(EverlyKitMotion.control, value: text.isEmpty)
+        }
+    }
+}
+
+/// Layout-neutral chat input bridge for a composer that draws its own shell.
+/// Return submits outside IME composition, while pasted multi-line text grows
+/// to a bounded number of lines before becoming internally scrollable.
+public struct EverlyChatTextInput: View {
+    @Binding private var text: String
+    @Binding private var isFocused: Bool
+    private let placeholder: String
+    private let maximumLines: Int
+    private let minimumHeight: CGFloat
+    private let textColor: Color
+    private let placeholderColor: Color
+    private let accessibilityIdentifier: String?
+    private let onSubmit: () -> Void
+
+    public init(
+        placeholder: String = "",
+        text: Binding<String>,
+        isFocused: Binding<Bool>,
+        maximumLines: Int = 3,
+        minimumHeight: CGFloat = EverlyKitMetrics.controlHeight,
+        textColor: Color = EverlyKitTheme.ink,
+        placeholderColor: Color = EverlyKitTheme.muted,
+        accessibilityIdentifier: String? = nil,
+        onSubmit: @escaping () -> Void
+    ) {
+        self.placeholder = placeholder
+        self._text = text
+        self._isFocused = isFocused
+        self.maximumLines = max(1, maximumLines)
+        self.minimumHeight = minimumHeight
+        self.textColor = textColor
+        self.placeholderColor = placeholderColor
+        self.accessibilityIdentifier = accessibilityIdentifier
+        self.onSubmit = onSubmit
+    }
+
+    public var body: some View {
+        ZStack(alignment: .leading) {
+            if text.isEmpty {
+                Text(placeholder)
+                    .font(.body)
+                    .foregroundStyle(placeholderColor.opacity(0.78))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+
+            #if os(iOS)
+            EverlyGrowingTextView(
+                text: $text,
+                isFocused: $isFocused,
+                maximumLines: maximumLines,
+                textColor: textColor,
+                accessibilityLabel: placeholder.isEmpty ? "文本" : placeholder,
+                accessibilityIdentifier: accessibilityIdentifier,
+                onSubmit: onSubmit
+            )
+            #else
+            TextField(placeholder, text: $text, axis: .vertical)
+                .lineLimit(1...maximumLines)
+                .foregroundStyle(textColor)
+                .onSubmit(onSubmit)
+                .applyAccessibilityIdentifier(accessibilityIdentifier)
+            #endif
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: minimumHeight)
+    }
+}
+
+#if os(iOS)
+private struct EverlyGrowingTextView: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var isFocused: Bool
+    let maximumLines: Int
+    let textColor: Color
+    let accessibilityLabel: String
+    let accessibilityIdentifier: String?
+    let onSubmit: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> UITextView {
+        let textView = UITextView()
+        textView.delegate = context.coordinator
+        textView.backgroundColor = .clear
+        textView.font = UIFont.preferredFont(forTextStyle: .body)
+        textView.adjustsFontForContentSizeCategory = true
+        textView.returnKeyType = .send
+        textView.textContainerInset = .zero
+        textView.textContainer.lineFragmentPadding = 0
+        textView.textContainer.lineBreakMode = .byWordWrapping
+        textView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        textView.accessibilityLabel = accessibilityLabel
+        textView.accessibilityIdentifier = accessibilityIdentifier
+        return textView
+    }
+
+    func updateUIView(_ textView: UITextView, context: Context) {
+        context.coordinator.parent = self
+        if textView.text != text {
+            textView.text = text
+            textView.invalidateIntrinsicContentSize()
+        }
+        textView.textColor = UIColor(textColor)
+        textView.accessibilityLabel = accessibilityLabel
+        textView.accessibilityIdentifier = accessibilityIdentifier
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        guard let width = proposal.width else { return nil }
+        let measuredHeight = uiView.sizeThatFits(
+            CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+        ).height
+        let lineHeight = uiView.font?.lineHeight ?? UIFont.preferredFont(forTextStyle: .body).lineHeight
+        let maximumHeight = ceil(lineHeight * CGFloat(maximumLines))
+        let targetHeight = min(max(measuredHeight, lineHeight), maximumHeight)
+        uiView.isScrollEnabled = measuredHeight > maximumHeight
+        return CGSize(width: width, height: targetHeight)
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: EverlyGrowingTextView
+
+        init(parent: EverlyGrowingTextView) {
+            self.parent = parent
+        }
+
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            if !parent.isFocused { parent.isFocused = true }
+        }
+
+        func textViewDidEndEditing(_ textView: UITextView) {
+            if parent.isFocused { parent.isFocused = false }
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            parent.text = textView.text
+            textView.invalidateIntrinsicContentSize()
+        }
+
+        func textView(
+            _ textView: UITextView,
+            shouldChangeTextIn range: NSRange,
+            replacementText text: String
+        ) -> Bool {
+            guard text == "\n", textView.markedTextRange == nil else { return true }
+            parent.onSubmit()
+            return false
+        }
+    }
+}
+#endif
+
+/// Multi-line editor with the same drawn shell as EverlyTextField.
+public struct EverlyTextEditor: View {
+    @Binding private var text: String
+    private let placeholder: String
+    private let minHeight: CGFloat
+    private let accessibilityIdentifier: String?
+    @FocusState private var focused: Bool
+
+    public init(placeholder: String = "", text: Binding<String>, minHeight: CGFloat = 96, accessibilityIdentifier: String? = nil) {
+        self.placeholder = placeholder
+        self._text = text
+        self.minHeight = minHeight
+        self.accessibilityIdentifier = accessibilityIdentifier
+    }
+
+    public var body: some View {
+        ZStack(alignment: .topLeading) {
+            if text.isEmpty {
+                Text(placeholder)
+                    .font(.body)
+                    .foregroundStyle(EverlyKitTheme.muted.opacity(0.78))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            TextEditor(text: $text)
+                .scrollContentBackground(.hidden)
+                .foregroundStyle(EverlyKitTheme.ink)
+                .padding(8)
+                .focused($focused)
+                .accessibilityLabel(placeholder.isEmpty ? "文本" : placeholder)
+                .applyAccessibilityIdentifier(accessibilityIdentifier)
+        }
+        .frame(minHeight: minHeight)
+        .modifier(EverlyControlChrome(isFocused: focused))
+        .animation(EverlyKitMotion.control, value: text.isEmpty)
+    }
+}
+
+/// A popover dropdown that replaces platform-specific Picker menus.
+public struct EverlyDropdown<Option: Hashable>: View {
+    @Binding private var selection: Option
+    private let title: String?
+    private let options: [Option]
+    private let optionTitle: (Option) -> String
+    @State private var isPresented = false
+
+    public init(_ title: String? = nil, selection: Binding<Option>, options: [Option], optionTitle: @escaping (Option) -> String) {
+        self.title = title
+        self._selection = selection
+        self.options = options
+        self.optionTitle = optionTitle
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let title, !title.isEmpty {
+                Text(title).font(.caption.weight(.semibold)).foregroundStyle(EverlyKitTheme.muted)
+            }
+            Button { withAnimation(EverlyKitMotion.control) { isPresented = true } } label: {
+                HStack(spacing: 8) {
+                    Text(optionTitle(selection)).foregroundStyle(EverlyKitTheme.ink)
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(EverlyKitTheme.muted)
+                        .rotationEffect(.degrees(isPresented ? 180 : 0))
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: EverlyKitMetrics.controlHeight)
+                .modifier(EverlyControlChrome())
+            }
+            .buttonStyle(EverlyKitPressStyle())
+            .animation(EverlyKitMotion.control, value: isPresented)
+            .popover(isPresented: $isPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                ScrollView {
+                    VStack(spacing: 2) {
+                        ForEach(options, id: \.self) { option in
+                            Button {
+                                withAnimation(EverlyKitMotion.selection) {
+                                    selection = option
+                                    isPresented = false
+                                }
+                            } label: {
+                                HStack {
+                                    Text(optionTitle(option)).foregroundStyle(EverlyKitTheme.ink)
+                                    Spacer()
+                                    if option == selection { Image(systemName: "checkmark").foregroundStyle(EverlyKitTheme.blue) }
+                                }
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 42)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(EverlyKitPressStyle())
+                        }
+                    }
+                    .padding(8)
+                    .animation(EverlyKitMotion.selection, value: selection)
+                }
+                .frame(minWidth: 220, maxHeight: 280)
+                .background(EverlyKitTheme.canvas)
+                // On compact-width layouts (iPhone) a popover otherwise adapts
+                // to a full-height sheet with a large blank header. Keep the
+                // anchored popover form on every size class.
+                .presentationCompactAdaptation(.popover)
+            }
+        }
+    }
+}
+
+/// Action popover used for attachment and overflow menus.
+public struct EverlyActionMenu: View {
+    public struct Action: Identifiable {
+        public let id: String
+        public let title: String
+        public let systemImage: String?
+        public let action: () -> Void
+
+        public init(id: String? = nil, title: String, systemImage: String? = nil, action: @escaping () -> Void) {
+            self.id = id ?? title
+            self.title = title
+            self.systemImage = systemImage
+            self.action = action
+        }
+    }
+
+    private let labelIcon: String
+    private let accessibilityLabel: String
+    private let tint: Color
+    private let actions: [Action]
+    @State private var isPresented = false
+
+    public init(
+        labelIcon: String,
+        accessibilityLabel: String,
+        tint: Color = EverlyKitTheme.ink,
+        actions: [Action]
+    ) {
+        self.labelIcon = labelIcon
+        self.accessibilityLabel = accessibilityLabel
+        self.tint = tint
+        self.actions = actions
+    }
+
+    public var body: some View {
+        EverlyIconButton(systemName: labelIcon, accessibilityLabel: accessibilityLabel, tint: tint) {
+            withAnimation(EverlyKitMotion.control) { isPresented = true }
+        }
+            .scaleEffect(isPresented ? 0.94 : 1)
+            .animation(EverlyKitMotion.control, value: isPresented)
+            .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(actions) { item in
+                        Button {
+                            withAnimation(EverlyKitMotion.control) { isPresented = false }
+                            item.action()
+                        } label: {
+                            HStack(spacing: 10) {
+                                if let systemImage = item.systemImage { Image(systemName: systemImage).frame(width: 20) }
+                                Text(LocalizedStringKey(item.title), bundle: .main)
+                                Spacer(minLength: 8)
+                            }
+                            .foregroundStyle(EverlyKitTheme.ink)
+                            .padding(.horizontal, 12)
+                            .frame(minWidth: 190, minHeight: 42, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(EverlyKitPressStyle())
+                    }
+                }
+                .padding(8)
+                .background(EverlyKitTheme.canvas)
+                // Keep the anchored popover form on compact-width layouts.
+                .presentationCompactAdaptation(.popover)
+            }
+    }
+}
+
+/// A hand-drawn binary switch.
+public struct EverlyToggle: View {
+    @Binding private var isOn: Bool
+    private let title: String?
+
+    public init(_ title: String? = nil, isOn: Binding<Bool>) {
+        self.title = title
+        self._isOn = isOn
+    }
+
+    public var body: some View {
+        Button { withAnimation(EverlyKitMotion.selection) { isOn.toggle() } } label: {
+            HStack(spacing: 9) {
+                if let title { Text(title).foregroundStyle(EverlyKitTheme.ink) }
+                Capsule()
+                    .fill(isOn ? EverlyKitTheme.blue : EverlyKitTheme.muted.opacity(0.25))
+                    .frame(width: 48, height: 28)
+                    .overlay(alignment: isOn ? .trailing : .leading) {
+                        Circle().fill(.white).frame(width: 22, height: 22).padding(3)
+                    }
+                    .overlay { Capsule().stroke(EverlyKitTheme.border.opacity(0.55), lineWidth: 0.8) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(EverlyKitPressStyle())
+        .animation(EverlyKitMotion.selection, value: isOn)
+        .accessibilityValue(isOn ? "开启" : "关闭")
+        .accessibilityRepresentation {
+            Toggle(title ?? "", isOn: $isOn).labelsHidden()
+        }
+    }
+}
+
+/// Increment/decrement control with a stable layout.
+public struct EverlyStepper: View {
+    @Binding private var value: Int
+    private let range: ClosedRange<Int>
+    private let title: String?
+    private let accessibilityIdentifier: String?
+    private let accessibilityLabel: String?
+    private let accessibilityValue: String?
+
+    public init(
+        _ title: String? = nil,
+        value: Binding<Int>,
+        in range: ClosedRange<Int>,
+        accessibilityIdentifier: String? = nil,
+        accessibilityLabel: String? = nil,
+        accessibilityValue: String? = nil
+    ) {
+        self.title = title
+        self._value = value
+        self.range = range
+        self.accessibilityIdentifier = accessibilityIdentifier
+        self.accessibilityLabel = accessibilityLabel
+        self.accessibilityValue = accessibilityValue
+    }
+
+    public var body: some View {
+        ZStack {
+            HStack(spacing: 10) {
+                if let title { Text(title).foregroundStyle(EverlyKitTheme.ink) }
+                Spacer(minLength: 4)
+                stepButton("minus", enabled: value > range.lowerBound) {
+                    withAnimation(EverlyKitMotion.value) { value = max(range.lowerBound, value - 1) }
+                }
+                Text(String(value))
+                    .font(.body.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(EverlyKitTheme.ink)
+                    .frame(minWidth: 34)
+                    .animation(EverlyKitMotion.value, value: value)
+                stepButton("plus", enabled: value < range.upperBound) {
+                    withAnimation(EverlyKitMotion.value) { value = min(range.upperBound, value + 1) }
+                }
+            }
+            .frame(minHeight: EverlyKitMetrics.controlHeight)
+            .accessibilityHidden(true)
+
+            // The proxy is transparent but exposes the same increment/decrement
+            // children that XCTest and assistive technologies expect.
+            Stepper(
+                accessibilityLabel ?? title ?? "",
+                onIncrement: {
+                    guard value < range.upperBound else { return }
+                    withAnimation(EverlyKitMotion.value) { value += 1 }
+                },
+                onDecrement: {
+                    guard value > range.lowerBound else { return }
+                    withAnimation(EverlyKitMotion.value) { value -= 1 }
+                }
+            )
+                .opacity(0.01)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .allowsHitTesting(false)
+                .accessibilityLabel(accessibilityLabel ?? title ?? "")
+                .accessibilityValue(accessibilityValue ?? String(value))
+                .applyAccessibilityIdentifier(accessibilityIdentifier)
+        }
+    }
+
+    private func stepButton(_ icon: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        EverlyIconButton(systemName: icon, accessibilityLabel: icon == "plus" ? "增加" : "减少", tint: enabled ? EverlyKitTheme.blue : EverlyKitTheme.muted.opacity(0.4), action: action)
+            .frame(width: 34, height: 34)
+            .background(EverlyKitTheme.surfaceStrong, in: Circle())
+            .disabled(!enabled)
+    }
+}
+
+/// A compact custom tab bar suitable for the root navigation.
+public struct EverlyTabBar<Item: Hashable>: View {
+    @Binding private var selection: Item
+    private let items: [Item]
+    private let title: (Item) -> String
+    private let icon: (Item) -> String
+
+    public init(selection: Binding<Item>, items: [Item], title: @escaping (Item) -> String, icon: @escaping (Item) -> String) {
+        self._selection = selection
+        self.items = items
+        self.title = title
+        self.icon = icon
+    }
+
+    public var body: some View {
+        HStack(spacing: 4) {
+            ForEach(items, id: \.self) { item in
+                Button { withAnimation(EverlyKitMotion.selection) { selection = item } } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: icon(item)).font(.footnote.weight(.semibold))
+                        Text(title(item)).font(.caption2.weight(.semibold)).lineLimit(1)
+                    }
+                    .foregroundStyle(selection == item ? EverlyKitTheme.blue : EverlyKitTheme.muted)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(selection == item ? EverlyKitTheme.blue.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .scaleEffect(selection == item ? 1.03 : 1)
+                }
+                .buttonStyle(EverlyKitPressStyle())
+                .animation(EverlyKitMotion.selection, value: selection)
+            }
+        }
+        .padding(6)
+        .background(EverlyKitTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EverlyKitTheme.border.opacity(0.7), lineWidth: 0.8) }
+    }
+}
+
+/// Segmented control drawn as a row of equal-width tabs.
+public struct EverlySegmentedControl<Item: Hashable>: View {
+    @Binding private var selection: Item
+    private let items: [Item]
+    private let title: (Item) -> String
+    private let accessibilityIdentifier: String?
+
+    public init(selection: Binding<Item>, items: [Item], title: @escaping (Item) -> String, accessibilityIdentifier: String? = nil) {
+        self._selection = selection
+        self.items = items
+        self.title = title
+        self.accessibilityIdentifier = accessibilityIdentifier
+    }
+
+    public var body: some View {
+        ZStack {
+            // The native picker supplies the standard segmented-control
+            // accessibility tree. Its controls are covered by the hand-drawn
+            // buttons below, which keep selection behavior deterministic.
+            Picker("", selection: $selection) {
+                ForEach(items, id: \.self) { item in
+                    Text(title(item)).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+            .opacity(0.01)
+            .applyAccessibilityIdentifier(accessibilityIdentifier)
+
+            GeometryReader { proxy in
+                HStack(spacing: 3) {
+                    ForEach(items, id: \.self) { item in
+                        Button { withAnimation(EverlyKitMotion.selection) { selection = item } } label: {
+                            Text(title(item))
+                                .font(.subheadline.weight(selection == item ? .semibold : .regular))
+                                .foregroundStyle(selection == item ? EverlyKitTheme.ink : EverlyKitTheme.muted)
+                                .frame(maxWidth: .infinity, minHeight: 38)
+                                .background(selection == item ? EverlyKitTheme.surfaceStrong : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(EverlyKitPressStyle())
+                        .accessibilityHidden(true)
+                        .accessibilityLabel("")
+                    }
+                }
+                .padding(4)
+                .contentShape(Rectangle())
+                .simultaneousGesture(DragGesture(minimumDistance: 0).onEnded { value in
+                    // A vertical list scroll should never be interpreted as a
+                    // horizontal segment selection. Taps remain handled by
+                    // the individual buttons above.
+                    guard abs(value.translation.width) >= EverlyKitMetrics.segmentedDragThreshold,
+                          abs(value.translation.width) > abs(value.translation.height) else { return }
+                    let segmentWidth = proxy.size.width / CGFloat(max(items.count, 1))
+                    let index = min(max(Int(value.location.x / max(segmentWidth, 1)), 0), items.count - 1)
+                    if items.indices.contains(index) {
+                        withAnimation(EverlyKitMotion.selection) { selection = items[index] }
+                    }
+                })
+            }
+            .frame(minHeight: 46)
+            .background(EverlyKitTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(EverlyKitTheme.border.opacity(0.7), lineWidth: 0.8) }
+            .accessibilityHidden(true)
+            .zIndex(1)
+            .animation(EverlyKitMotion.selection, value: selection)
+        }
+    }
+}
+
+/// Calendar grid with explicit day cells and no platform date picker chrome.
+public struct EverlyCalendarPicker: View {
+    @Binding private var date: Date
+    private let calendar: Calendar
+    @State private var month: Date
+    @State private var monthTransitionDirection: CGFloat = 1
+
+    public init(selection: Binding<Date>, calendar: Calendar = .autoupdatingCurrent) {
+        self._date = selection
+        self.calendar = calendar
+        self._month = State(initialValue: calendar.date(from: calendar.dateComponents([.year, .month], from: selection.wrappedValue)) ?? selection.wrappedValue)
+    }
+
+    public var body: some View {
+        VStack(spacing: 12) {
+            HStack {
+                EverlyIconButton(systemName: "chevron.left", accessibilityLabel: "上个月") { shiftMonth(-1) }
+                Spacer()
+                Text(month.formatted(.dateTime.year().month(.wide))).font(.headline.weight(.semibold)).foregroundStyle(EverlyKitTheme.ink)
+                Spacer()
+                EverlyIconButton(systemName: "chevron.right", accessibilityLabel: "下个月") { shiftMonth(1) }
+            }
+            HStack(spacing: 0) {
+                ForEach(calendar.shortWeekdaySymbols, id: \.self) { day in
+                    Text(day).font(.caption2.weight(.semibold)).foregroundStyle(EverlyKitTheme.muted).frame(maxWidth: .infinity)
+                }
+            }
+            let days = monthDays()
+            ZStack {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
+                    ForEach(Array(days.enumerated()), id: \.offset) { _, value in
+                        if let value {
+                            dayCell(value)
+                        } else {
+                            Color.clear.frame(height: 36)
+                        }
+                    }
+                }
+                .id(month)
+                .transition(.asymmetric(
+                    insertion: .opacity.combined(with: .offset(x: monthTransitionDirection * 24)),
+                    removal: .opacity.combined(with: .offset(x: -monthTransitionDirection * 24))
+                ))
+            }
+            .animation(EverlyKitMotion.calendar, value: month)
+        }
+        .padding(14)
+        .background(EverlyKitTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(EverlyKitTheme.border.opacity(0.7), lineWidth: 0.8) }
+    }
+
+    private func dayCell(_ day: Date) -> some View {
+        let selected = calendar.isDate(day, inSameDayAs: date)
+        return Button {
+            withAnimation(EverlyKitMotion.selection) { date = day }
+        } label: {
+            Text(calendar.component(.day, from: day).description)
+                .font(.subheadline.weight(selected ? .bold : .regular))
+                .foregroundStyle(selected ? .white : EverlyKitTheme.ink)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .background(selected ? EverlyKitTheme.blue : .clear, in: Circle())
+        }
+        .buttonStyle(EverlyKitPressStyle())
+        .animation(EverlyKitMotion.selection, value: date)
+    }
+
+    private func shiftMonth(_ offset: Int) {
+        monthTransitionDirection = offset >= 0 ? 1 : -1
+        withAnimation(EverlyKitMotion.calendar) {
+            month = calendar.date(byAdding: .month, value: offset, to: month) ?? month
+        }
+    }
+
+    private func monthDays() -> [Date?] {
+        guard let range = calendar.range(of: .day, in: .month, for: month),
+              let first = calendar.date(from: calendar.dateComponents([.year, .month], from: month)) else { return [] }
+        let leading = (calendar.component(.weekday, from: first) - calendar.firstWeekday + 7) % 7
+        return Array(repeating: nil, count: leading) + range.compactMap { calendar.date(byAdding: .day, value: $0 - 1, to: first) }
+    }
+}
+
+/// Lightweight indeterminate progress indicator drawn with rotating arcs.
+public struct EverlyProgressView: View {
+    private let label: String?
+    @State private var rotation: Double = 0
+
+    public init(_ label: String? = nil) { self.label = label }
+
+    public var body: some View {
+        HStack(spacing: 9) {
+            Circle()
+                .trim(from: 0.1, to: 0.78)
+                .stroke(EverlyKitTheme.blue, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .frame(width: 18, height: 18)
+                .rotationEffect(.degrees(rotation))
+                .onAppear { withAnimation(EverlyKitMotion.progress.repeatForever(autoreverses: false)) { rotation = 360 } }
+            if let label { Text(label).font(.subheadline.weight(.medium)).foregroundStyle(EverlyKitTheme.muted) }
+        }
+    }
+}
+
+public struct EverlyKitPressStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.72 : 1)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1)
+            .animation(EverlyKitMotion.press, value: configuration.isPressed)
+    }
+}
+
+public extension View {
+    /// Gives a feature view the same canvas used by all EverlyKit controls.
+    func everlyKitCanvas() -> some View {
+        background(EverlyKitTheme.canvas.ignoresSafeArea())
+    }
+
+    @ViewBuilder
+    fileprivate func applyAccessibilityIdentifier(_ identifier: String?) -> some View {
+        if let identifier, !identifier.isEmpty {
+            accessibilityIdentifier(identifier)
+        } else {
+            self
+        }
+    }
+}

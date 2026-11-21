@@ -1,0 +1,199 @@
+import SwiftUI
+import UIKit
+import EverlyKit
+
+// Compatibility name kept for feature files while the implementation lives in EverlyKit.
+typealias EverlyIconButton = EverlyKit.EverlyIconButton
+
+struct EverlyBrandMark: View {
+    var size: CGFloat = 36
+
+    var body: some View {
+        Image(systemName: "heart.fill")
+            .font(.system(size: size * 0.52, weight: .semibold))
+            .foregroundStyle(EverlyTheme.rose)
+            .frame(width: size, height: size)
+            .background(EverlyTheme.roseSoft, in: RoundedRectangle(cornerRadius: EverlyMetrics.controlRadius, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: EverlyMetrics.controlRadius, style: .continuous)
+                    .stroke(EverlyTheme.rose.opacity(0.18), lineWidth: 0.7)
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+struct EverlyAvatar: View {
+    let shortName: String
+    let style: AvatarStyle
+    var size: CGFloat = 48
+    var isOnline = false
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            Text(shortName)
+                .font(.system(size: size * 0.38, weight: .semibold))
+                .foregroundStyle(style.tint)
+                .frame(width: size, height: size)
+                .background(style.background, in: Circle())
+                .overlay { Circle().stroke(style.tint.opacity(0.16), lineWidth: 0.8) }
+
+            if isOnline {
+                Circle()
+                    .fill(EverlyTheme.mint)
+                    .frame(width: max(10, size * 0.23), height: max(10, size * 0.23))
+                    .overlay { Circle().stroke(EverlyTheme.surface, lineWidth: 2) }
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+struct EverlySearchField: View {
+    @Binding var text: String
+    var placeholder = "搜索"
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass").foregroundStyle(EverlyTheme.textSecondary)
+            EverlyTextField(placeholder: AppLocalization.string(placeholder), text: $text)
+        }
+    }
+}
+
+struct EverlyScreen<Content: View, Trailing: View>: View {
+    let title: String
+    let openSidebar: () -> Void
+    private let trailing: Trailing
+    private let content: Content
+
+    init(
+        title: String,
+        openSidebar: @escaping () -> Void,
+        @ViewBuilder trailing: () -> Trailing,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.title = title
+        self.openSidebar = openSidebar
+        self.trailing = trailing()
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                EverlyIconButton(icon: "line.3.horizontal", accessibilityLabel: "打开导航", action: openSidebar)
+                    .accessibilityIdentifier("navigation.open")
+                Text(LocalizedStringKey(title))
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(EverlyTheme.textPrimary)
+                Spacer(minLength: 8)
+                trailing
+            }
+            .padding(.horizontal, 6)
+            .frame(height: EverlyMetrics.topBarHeight)
+
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .everlyPageBackground()
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+extension EverlyScreen where Trailing == EmptyView {
+    init(title: String, openSidebar: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+        self.init(title: title, openSidebar: openSidebar, trailing: { EmptyView() }, content: content)
+    }
+}
+
+struct EverlySectionHeader: View {
+    let title: String
+    var detail: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(LocalizedStringKey(title))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(EverlyTheme.textPrimary)
+            Spacer()
+            if let detail {
+                Text(LocalizedStringKey(detail))
+                    .font(.caption)
+                    .foregroundStyle(EverlyTheme.textSecondary)
+            }
+        }
+    }
+}
+
+struct EverlyUnreadBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text(count > 99 ? "99+" : String(count))
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, count > 9 ? 6 : 0)
+            .frame(minWidth: 20, minHeight: 20)
+            .background(EverlyTheme.rose, in: Capsule())
+            .accessibilityLabel(AppLocalization.format("unread_count_format", count))
+    }
+}
+
+struct EverlyEmptyState: View {
+    let title: String
+    let subtitle: String
+    let icon: String
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 34, weight: .medium))
+                .foregroundStyle(EverlyTheme.blue)
+            Text(LocalizedStringKey(title))
+                .font(.headline)
+                .foregroundStyle(EverlyTheme.textPrimary)
+            Text(LocalizedStringKey(subtitle))
+                .font(.subheadline)
+                .foregroundStyle(EverlyTheme.textSecondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+private struct EverlySurfaceModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .background(EverlyTheme.surface, in: RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous)
+                    .stroke(EverlyTheme.border.opacity(0.72), lineWidth: 0.7)
+            }
+    }
+}
+
+extension View {
+    func everlySurface() -> some View {
+        modifier(EverlySurfaceModifier())
+    }
+
+    /// Ends editing when a form surface receives a tap outside its active field.
+    func dismissKeyboardOnTap() -> some View {
+        // A regular gesture lets controls such as TextField keep their own tap
+        // recognizer. A simultaneous gesture would resign the field during the
+        // same event that is trying to focus it, making the keyboard disappear
+        // immediately on some form surfaces.
+        gesture(
+            TapGesture().onEnded {
+                UIApplication.shared.sendAction(
+                    #selector(UIResponder.resignFirstResponder),
+                    to: nil,
+                    from: nil,
+                    for: nil
+                )
+            }
+        )
+    }
+}

@@ -1,0 +1,462 @@
+import PhotosUI
+import SwiftUI
+import UniformTypeIdentifiers
+
+private enum ChatComposerMetrics {
+    static let inputMinimumHeight: CGFloat = 44
+    static let inputCornerRadius: CGFloat = 24
+    static let inputHorizontalPadding: CGFloat = 4
+    static let inputVerticalPadding: CGFloat = 4
+    static let composerTopPadding: CGFloat = 6
+    static let composerBottomPadding: CGFloat = 8
+    static let inputGlowRadius: CGFloat = 12
+    static let inputMaximumLines = 3
+}
+
+struct ChatComposerView: View {
+    let isGenerating: Bool
+    let isHandlingDocument: Bool
+    let recordingState: VoiceRecordingState
+    let supportedDocumentTypes: [UTType]
+    let onSend: (String, [PendingChatImage], Bool) async -> Bool
+    let onSendEvent: (ChatEvent, String, [PendingChatImage]) async throws -> Void
+    let onSendDocuments: (String, [PendingChatDocument]) async -> Bool
+    let onPrepareDocument: (URL) async throws -> PendingChatDocument
+    let onPreparePhotos: ([PhotosPickerItem]) async throws -> [PendingChatImage]
+    let onPrepareCapturedImage: (Data) throws -> PendingChatImage
+    let onRequestCameraAccess: () async -> CameraAccessResult
+    let onStop: () -> Void
+    let onStartRecording: () async -> Bool
+    let onCancelRecording: () -> Void
+    let onSendRecording: () async -> Bool
+    let onUnsupported: () -> Void
+
+    @State private var draft = ""
+    @State private var selectedPhotoItems: [PhotosPickerItem] = []
+    @State private var pendingImages: [PendingChatImage] = []
+    @State private var pendingDocuments: [PendingChatDocument] = []
+    @State private var isPreparingImages = false
+    @State private var documentPreparationTask: Task<Void, Never>?
+    @State private var isShowingPhotoPicker = false
+    @State private var isShowingFilePicker = false
+    @State private var isSubmitting = false
+    @State private var isShowingCamera = false
+    @State private var isShowingImageGenerator = false
+    @State private var isShowingEventComposer = false
+    @State private var mediaError: String?
+    @State private var isFocused = false
+
+    private var isPreparingDocument: Bool { documentPreparationTask != nil }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if !pendingImages.isEmpty {
+                PendingChatImageTray(images: pendingImages) { imageID in
+                    pendingImages.removeAll { $0.id == imageID }
+                }
+            }
+            if !pendingDocuments.isEmpty {
+                PendingChatDocumentTray(documents: pendingDocuments) { documentID in
+                    pendingDocuments.removeAll { $0.id == documentID }
+                }
+            }
+
+            switch recordingState {
+            case .idle:
+                composerRow
+            case .recording(let startedAt):
+                recordingRow(startedAt: startedAt)
+            case .processing:
+                processingRow
+            }
+        }
+        .sheet(isPresented: $isShowingCamera) {
+            CameraPicker(
+                onImage: { data in
+                    isShowingCamera = false
+                    appendCapturedImage(data)
+                },
+                onCancel: { isShowingCamera = false }
+            )
+            .ignoresSafeArea()
+        }
+        .sheet(isPresented: $isShowingImageGenerator) {
+            ImageGenerationPromptSheet { prompt in
+                await onSend(prompt, [], true)
+            }
+        }
+        .sheet(isPresented: $isShowingEventComposer) {
+            ChatEventComposerSheet(imageCount: pendingImages.count) { event, title in
+                try await onSendEvent(event, title, pendingImages)
+                pendingImages.removeAll()
+            }
+        }
+        .onDisappear { documentPreparationTask?.cancel() }
+        .alert("无法添加附件", isPresented: mediaErrorBinding) {
+            Button("好") { mediaError = nil }
+        } message: {
+            Text(mediaError ?? AppLocalization.string("请稍后重试。"))
+        }
+        .onChange(of: selectedPhotoItems) { _, items in
+            guard !items.isEmpty else { return }
+            prepareSelectedPhotos(items)
+        }
+    }
+
+    private var composerRow: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            inputRow
+            actionToolbar
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, ChatComposerMetrics.composerTopPadding)
+        .padding(.bottom, ChatComposerMetrics.composerBottomPadding)
+    }
+
+    private var inputRow: some View {
+        HStack(alignment: .bottom, spacing: 0) {
+            voiceButton
+            messageField
+            sendButton
+        }
+        .padding(.horizontal, ChatComposerMetrics.inputHorizontalPadding)
+        .padding(.vertical, ChatComposerMetrics.inputVerticalPadding)
+        .background(
+            EverlyTheme.surface.opacity(0.96),
+            in: RoundedRectangle(cornerRadius: ChatComposerMetrics.inputCornerRadius, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: ChatComposerMetrics.inputCornerRadius, style: .continuous)
+                .stroke(inputBorderColor, lineWidth: isFocused || canSend ? 1.35 : 0.8)
+        }
+        .shadow(
+            color: EverlyTheme.blue.opacity(inputGlowOpacity),
+            radius: isFocused ? ChatComposerMetrics.inputGlowRadius : 4
+        )
+        .animation(EverlyKitMotion.control, value: isFocused)
+        .animation(EverlyKitMotion.control, value: canSend)
+    }
+
+    private var actionToolbar: some View {
+        HStack(spacing: 0) {
+            imageActionButton
+            documentActionButton
+            EverlyIconButton(
+                icon: "calendar.badge.plus",
+                accessibilityLabel: AppLocalization.string("添加聊天事件"),
+                tint: EverlyTheme.textSecondary
+            ) {
+                isFocused = false
+                isShowingEventComposer = true
+            }
+            .disabled(canStop || isSubmitting || isPreparingImages || isPreparingDocument)
+            .accessibilityIdentifier("chat.event.add")
+            unsupportedActionButton(
+                icon: "at",
+                label: AppLocalization.string("提及"),
+                identifier: "chat.mention"
+            )
+            unsupportedActionButton(
+                icon: "mappin.and.ellipse",
+                label: AppLocalization.string("位置"),
+                identifier: "chat.location"
+            )
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: EverlyMetrics.minimumTapSize)
+    }
+
+    private var documentActionButton: some View {
+        EverlyIconButton(
+            icon: "doc.fill",
+            accessibilityLabel: AppLocalization.string("文件"),
+            tint: EverlyTheme.textSecondary
+        ) {
+            isShowingFilePicker = true
+        }
+        .fileImporter(
+            isPresented: $isShowingFilePicker,
+            allowedContentTypes: supportedTypes,
+            allowsMultipleSelection: true,
+            onCompletion: handleFileSelection
+        )
+        .disabled(isPreparingImages || isPreparingDocument || isSubmitting)
+        .accessibilityIdentifier("chat.file")
+    }
+
+    private var supportedTypes: [UTType] {
+        supportedDocumentTypes
+    }
+
+    private func handleFileSelection(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            guard !urls.isEmpty, !isPreparingDocument else { return }
+            let availableSlots = DocumentAttachmentLimits.maximumPerMessage - pendingDocuments.count
+            guard urls.count <= availableSlots else {
+                mediaError = AppLocalization.string("每条消息最多发送 4 个文件。")
+                return
+            }
+            documentPreparationTask = Task {
+                defer { documentPreparationTask = nil }
+                do {
+                    var prepared: [PendingChatDocument] = []
+                    for url in urls {
+                        prepared.append(try await onPrepareDocument(url))
+                        try Task.checkCancellation()
+                    }
+                    pendingDocuments.append(contentsOf: prepared)
+                } catch is CancellationError {
+                    // The user cancelled; no error surface is needed.
+                } catch {
+                    mediaError = userMessage(for: error)
+                }
+            }
+        case .failure(let error):
+            let nsError = error as NSError
+            guard nsError.code != NSUserCancelledError else { return }
+            mediaError = userMessage(for: error)
+        }
+    }
+
+    private var voiceButton: some View {
+        EverlyIconButton(
+            icon: "mic.fill",
+            accessibilityLabel: AppLocalization.string("语音"),
+            tint: voiceTint
+        ) {
+            Task { _ = await onStartRecording() }
+        }
+        .disabled(canStop || isSubmitting || isPreparingImages)
+        .accessibilityIdentifier("chat.voice")
+    }
+
+    private var canStop: Bool { isGenerating || isHandlingDocument }
+
+    private var sendButton: some View {
+        EverlyDrawnButton(role: .quiet, action: sendAction) {
+            if isSubmitting && !canStop {
+                EverlyProgressView()
+            } else {
+                Image(systemName: canStop ? "stop.fill" : "arrow.up")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(sendTint)
+                    .frame(width: EverlyMetrics.minimumTapSize, height: EverlyMetrics.minimumTapSize)
+            }
+        }
+        .disabled(!canStop && (isSubmitting || isPreparingDocument || !canSend))
+        .accessibilityLabel(sendAccessibilityLabel)
+        .accessibilityIdentifier(canStop ? "chat.stop" : "chat.send")
+    }
+
+    private func recordingRow(startedAt: Date) -> some View {
+        HStack(spacing: 8) {
+            EverlyIconButton(icon: "xmark.circle.fill", accessibilityLabel: "取消录音", tint: EverlyTheme.destructive, action: onCancelRecording)
+            .accessibilityIdentifier("chat.voice.cancel")
+
+            TimelineView(.periodic(from: startedAt, by: 1)) { context in
+                HStack(spacing: 8) {
+                    Image(systemName: "waveform")
+                        .foregroundStyle(EverlyTheme.rose)
+                    Text(recordingDuration(from: startedAt, to: context.date))
+                        .font(.body.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(EverlyTheme.textPrimary)
+                    Spacer()
+                    Text("正在录音")
+                        .font(.caption)
+                        .foregroundStyle(EverlyTheme.textSecondary)
+                }
+                .padding(.horizontal, 12)
+                .frame(height: EverlyMetrics.minimumTapSize)
+                .background(EverlyTheme.surface, in: RoundedRectangle(cornerRadius: EverlyMetrics.controlRadius, style: .continuous))
+            }
+
+            EverlyIconButton(icon: "arrow.up.circle.fill", accessibilityLabel: "发送语音", tint: EverlyTheme.blue) {
+                Task { _ = await onSendRecording() }
+            }
+            .accessibilityIdentifier("chat.voice.send")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+    }
+
+    private var processingRow: some View {
+        HStack(spacing: 10) {
+            EverlyProgressView("正在转写语音")
+        }
+        .frame(maxWidth: .infinity, minHeight: 60)
+        .accessibilityIdentifier("chat.voice.processing")
+    }
+
+    private var imageActionButton: some View {
+        EverlyActionMenu(
+            labelIcon: isPreparingImages ? "ellipsis.circle" : "photo",
+            accessibilityLabel: AppLocalization.string("图片"),
+            tint: EverlyTheme.textSecondary,
+            actions: [
+                EverlyActionMenu.Action(title: "照片", systemImage: "photo") { isShowingPhotoPicker = true },
+                EverlyActionMenu.Action(title: "拍摄", systemImage: "camera", action: requestCamera),
+                EverlyActionMenu.Action(title: "生成图片", systemImage: "wand.and.stars") { isShowingImageGenerator = true }
+            ]
+        )
+        .photosPicker(
+            isPresented: $isShowingPhotoPicker,
+            selection: $selectedPhotoItems,
+            maxSelectionCount: max(1, ChatImageLimits.maximumAttachmentsPerMessage - pendingImages.count),
+            matching: .images
+        )
+        .disabled(
+            isPreparingImages
+                || isSubmitting
+                || pendingImages.count >= ChatImageLimits.maximumAttachmentsPerMessage
+        )
+        .accessibilityIdentifier("chat.image")
+    }
+
+    private func unsupportedActionButton(icon: String, label: String, identifier: String) -> some View {
+        EverlyIconButton(icon: icon, accessibilityLabel: label, tint: EverlyTheme.textSecondary, action: onUnsupported)
+            .accessibilityIdentifier(identifier)
+    }
+
+    private var messageField: some View {
+        EverlyChatTextInput(
+            placeholder: AppLocalization.string("输入消息"),
+            text: $draft,
+            isFocused: $isFocused,
+            maximumLines: ChatComposerMetrics.inputMaximumLines,
+            minimumHeight: ChatComposerMetrics.inputMinimumHeight,
+            textColor: EverlyTheme.textPrimary,
+            placeholderColor: EverlyTheme.textSecondary,
+            accessibilityIdentifier: "chat.composer",
+            onSubmit: submitMessage
+        )
+            .font(.body)
+            .disabled(isSubmitting || canStop)
+            .accessibilityLabel(AppLocalization.string("输入消息"))
+    }
+
+    private var canSend: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !pendingImages.isEmpty
+            || !pendingDocuments.isEmpty
+    }
+
+    private var voiceTint: Color {
+        canStop || isSubmitting ? EverlyTheme.textSecondary.opacity(0.42) : EverlyTheme.textSecondary
+    }
+
+    private var sendTint: Color {
+        if canStop { return EverlyTheme.destructive }
+        return canSend ? EverlyTheme.blue : EverlyTheme.textSecondary.opacity(0.42)
+    }
+
+    private var sendAccessibilityLabel: String {
+        if isHandlingDocument { return AppLocalization.string("停止处理文件") }
+        return isGenerating ? AppLocalization.string("停止生成") : AppLocalization.string("发送")
+    }
+
+    private var inputBorderColor: Color {
+        if isFocused { return EverlyTheme.blue.opacity(0.96) }
+        if canSend { return EverlyTheme.blue.opacity(0.78) }
+        return EverlyTheme.border.opacity(0.86)
+    }
+
+    private var inputGlowOpacity: Double {
+        if isFocused { return 0.36 }
+        if canSend { return 0.16 }
+        return 0.05
+    }
+
+    private func sendAction() {
+        if canStop {
+            onStop()
+        } else {
+            submitMessage()
+        }
+    }
+
+    private func recordingDuration(from start: Date, to end: Date) -> String {
+        let seconds = max(0, Int(end.timeIntervalSince(start)))
+        return String(format: "%02d:%02d", seconds / 60, seconds % 60)
+    }
+
+    private func submitMessage() {
+        guard !isSubmitting, !isPreparingDocument, !canStop, canSend else { return }
+        let submittedDraft = draft
+        let submittedImages = pendingImages
+        let submittedDocuments = pendingDocuments
+        isSubmitting = true
+        Task {
+            let succeeded: Bool
+            if submittedDocuments.isEmpty {
+                succeeded = await onSend(submittedDraft, submittedImages, false)
+            } else {
+                succeeded = await onSendDocuments(submittedDraft, submittedDocuments)
+            }
+            isSubmitting = false
+            if succeeded {
+                draft = ""
+                pendingImages = []
+                pendingDocuments = []
+            }
+        }
+    }
+
+    private func prepareSelectedPhotos(_ items: [PhotosPickerItem]) {
+        isPreparingImages = true
+        Task {
+            defer {
+                isPreparingImages = false
+                selectedPhotoItems = []
+            }
+            do {
+                let prepared = try await onPreparePhotos(items)
+                guard pendingImages.count + prepared.count
+                        <= ChatImageLimits.maximumAttachmentsPerMessage else {
+                    throw maximumImageCountError
+                }
+                pendingImages.append(contentsOf: prepared)
+            } catch {
+                mediaError = userMessage(for: error)
+            }
+        }
+    }
+
+    private func requestCamera() {
+        Task {
+            if await onRequestCameraAccess() == .granted {
+                isShowingCamera = true
+            }
+        }
+    }
+
+    private func appendCapturedImage(_ data: Data) {
+        do {
+            guard pendingImages.count < ChatImageLimits.maximumAttachmentsPerMessage else {
+                throw maximumImageCountError
+            }
+            pendingImages.append(try onPrepareCapturedImage(data))
+        } catch {
+            mediaError = userMessage(for: error)
+        }
+    }
+
+    private var maximumImageCountError: EverlyError {
+        .invalidInput(AppLocalization.string("每条消息最多发送 9 张图片。"))
+    }
+
+    private func userMessage(for error: Error) -> String {
+        if let localized = error as? LocalizedError,
+           let description = localized.errorDescription {
+            return description
+        }
+        return AppLocalization.string("无法读取这张图片，请选择 PNG、JPEG、HEIC 或 WebP 图片。")
+    }
+
+    private var mediaErrorBinding: Binding<Bool> {
+        Binding(
+            get: { mediaError != nil },
+            set: { if !$0 { mediaError = nil } }
+        )
+    }
+}
