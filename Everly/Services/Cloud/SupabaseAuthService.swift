@@ -26,6 +26,7 @@ struct SupabaseAuthSession: Decodable, Sendable {
     let user: SupabaseAuthUser
     let expiresIn: Int?
     let expiresAtUnix: Int?
+    let expiresAt: Date
 
     enum CodingKeys: String, CodingKey {
         case accessToken = "access_token"
@@ -41,22 +42,19 @@ struct SupabaseAuthSession: Decodable, Sendable {
         self.user = user
         self.expiresIn = expiresIn
         self.expiresAtUnix = expiresAtUnix
+        self.expiresAt = Self.expirationDate(accessToken: accessToken, expiresIn: expiresIn, expiresAtUnix: expiresAtUnix)
+            ?? Date(timeIntervalSinceNow: Self.defaultValidity)
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        accessToken = try container.decode(String.self, forKey: .accessToken)
-        refreshToken = try container.decode(String.self, forKey: .refreshToken)
-        user = try container.decode(SupabaseAuthUser.self, forKey: .user)
-        expiresIn = try container.decodeIfPresent(Int.self, forKey: .expiresIn)
-        expiresAtUnix = try container.decodeIfPresent(Int.self, forKey: .expiresAtUnix)
-    }
-
-    /// Best-effort expiry from the JWT payload, falling back to the response
-    /// fields and finally a conservative default.
-    var expiresAt: Date {
-        Self.expirationDate(accessToken: accessToken, expiresIn: expiresIn, expiresAtUnix: expiresAtUnix)
-            ?? Date(timeIntervalSinceNow: Self.defaultValidity)
+        try self.init(
+            accessToken: container.decode(String.self, forKey: .accessToken),
+            refreshToken: container.decode(String.self, forKey: .refreshToken),
+            user: container.decode(SupabaseAuthUser.self, forKey: .user),
+            expiresIn: container.decodeIfPresent(Int.self, forKey: .expiresIn),
+            expiresAtUnix: container.decodeIfPresent(Int.self, forKey: .expiresAtUnix)
+        )
     }
 
     static let defaultValidity: TimeInterval = 3_600
@@ -101,6 +99,8 @@ struct SupabaseSignUpResponse: Decodable, Sendable {
     let accessToken: String?
     let refreshToken: String?
     let user: SupabaseAuthUser?
+    let expiresIn: Int?
+    let expiresAtUnix: Int?
 
     enum CodingKeys: String, CodingKey {
         case accessToken = "access_token"
@@ -108,18 +108,24 @@ struct SupabaseSignUpResponse: Decodable, Sendable {
         case user
         case id
         case email
+        case expiresIn = "expires_in"
+        case expiresAtUnix = "expires_at"
     }
 
     init(accessToken: String?, refreshToken: String?, user: SupabaseAuthUser?) {
         self.accessToken = accessToken
         self.refreshToken = refreshToken
         self.user = user
+        self.expiresIn = nil
+        self.expiresAtUnix = nil
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         accessToken = try container.decodeIfPresent(String.self, forKey: .accessToken)
         refreshToken = try container.decodeIfPresent(String.self, forKey: .refreshToken)
+        expiresIn = try container.decodeIfPresent(Int.self, forKey: .expiresIn)
+        expiresAtUnix = try container.decodeIfPresent(Int.self, forKey: .expiresAtUnix)
         if let nested = try? container.decode(SupabaseAuthUser.self, forKey: .user) {
             user = nested
         } else if let flatID = try? container.decode(UUID.self, forKey: .id) {
@@ -134,7 +140,9 @@ struct SupabaseSignUpResponse: Decodable, Sendable {
 
     var session: SupabaseAuthSession? {
         guard let accessToken, let refreshToken, let user else { return nil }
-        return SupabaseAuthSession(accessToken: accessToken, refreshToken: refreshToken, user: user)
+        return SupabaseAuthSession(
+            accessToken: accessToken, refreshToken: refreshToken, user: user, expiresIn: expiresIn, expiresAtUnix: expiresAtUnix
+        )
     }
 }
 
@@ -195,12 +203,18 @@ final class SupabaseAuthService: SupabaseAuthServicing {
         )
     }
 
-    private static func emailData(_ email: String) throws -> Data {
-        let normalized = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    private static func normalizeEmail(_ email: String) -> String {
+        email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private static func emailData(_ email: String, createUser: Bool? = nil) throws -> Data {
+        let normalized = normalizeEmail(email)
         guard normalized.contains("@"), !normalized.hasSuffix("@"), !normalized.hasPrefix("@") else {
             throw SupabaseError.invalidResponse
         }
-        return try JSONSerialization.data(withJSONObject: ["email": normalized])
+        var body: [String: Any] = ["email": normalized]
+        if let createUser { body["create_user"] = createUser }
+        return try JSONSerialization.data(withJSONObject: body)
     }
 
     // MARK: - SupabaseAuthServicing
@@ -210,7 +224,7 @@ final class SupabaseAuthService: SupabaseAuthServicing {
             method: "POST",
             path: "token",
             queryItems: [URLQueryItem(name: "grant_type", value: "password")],
-            body: try JSONSerialization.data(withJSONObject: ["email": email, "password": password])
+            body: try JSONSerialization.data(withJSONObject: ["email": Self.normalizeEmail(email), "password": password])
         )
         guard result.succeeded else { throw decodeError(result) }
         return try decodeSession(result.data)
@@ -220,17 +234,16 @@ final class SupabaseAuthService: SupabaseAuthServicing {
     /// endpoint. GoTrue's `/token` handler accepts only password, refresh
     /// token, id_token, pkce and web3 grants — there is no `otp` grant, so a
     /// `token?grant_type=otp` call is rejected as unsupported.
-    ///
-    /// `type: "email"` tells the server to accept either a signup
-    /// confirmation code or a magic-link/recovery code, resolving to the flow
-    /// that issued the token.
     func loginWithOTP(email: String, code: String) async throws -> SupabaseAuthSession {
-        let normalizedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        try await verifyCode(email: email, code: code, type: "email")
+    }
+
+    private func verifyCode(email: String, code: String, type: String) async throws -> SupabaseAuthSession {
         let result = try await request(
             method: "POST",
             path: "verify",
             body: try JSONSerialization.data(withJSONObject: [
-                "type": "email", "email": normalizedEmail, "token": code
+                "type": type, "email": Self.normalizeEmail(email), "token": code
             ])
         )
         guard result.succeeded else { throw decodeError(result) }
@@ -241,7 +254,7 @@ final class SupabaseAuthService: SupabaseAuthServicing {
         let result = try await request(
             method: "POST",
             path: "otp",
-            body: try Self.emailData(email)
+            body: try Self.emailData(email, createUser: false)
         )
         guard result.succeeded else { throw decodeError(result) }
     }
@@ -251,21 +264,22 @@ final class SupabaseAuthService: SupabaseAuthServicing {
             method: "POST",
             path: "signup",
             body: try JSONSerialization.data(withJSONObject: [
-                "email": email, "password": password
+                "email": Self.normalizeEmail(email), "password": password
             ])
         )
         guard result.succeeded else { throw decodeError(result) }
         do {
-            return try JSONDecoder().decode(SupabaseSignUpResponse.self, from: result.data)
+            let signup = try JSONDecoder().decode(SupabaseSignUpResponse.self, from: result.data)
+            guard signup.user != nil,
+                  (signup.accessToken == nil) == (signup.refreshToken == nil) else { throw SupabaseError.invalidResponse }
+            return signup
         } catch {
             throw SupabaseError.invalidResponse
         }
     }
 
     func verifyRegistration(email: String, code: String) async throws -> SupabaseAuthSession {
-        // The verify endpoint is the same OTP grant; the token is the code
-        // from the confirmation email.
-        try await loginWithOTP(email: email, code: code)
+        try await verifyCode(email: email, code: code, type: "signup")
     }
 
     func resendRegistrationEmail(email: String) async throws {
@@ -273,7 +287,7 @@ final class SupabaseAuthService: SupabaseAuthServicing {
             method: "POST",
             path: "resend",
             body: try JSONSerialization.data(withJSONObject: [
-                "type": "signup", "email": email
+                "type": "signup", "email": Self.normalizeEmail(email)
             ])
         )
         guard result.succeeded else { throw decodeError(result) }
@@ -290,7 +304,7 @@ final class SupabaseAuthService: SupabaseAuthServicing {
 
     func resetPassword(email: String, code: String, password: String) async throws -> SupabaseAuthSession {
         // Step 1: exchange the recovery code for a session.
-        let verification = try await loginWithOTP(email: email, code: code)
+        let verification = try await verifyCode(email: email, code: code, type: "recovery")
         // Step 2: set the new password on the authenticated session.
         let update = try await request(
             method: "PUT",
@@ -314,7 +328,9 @@ final class SupabaseAuthService: SupabaseAuthServicing {
     }
 
     func logout(accessToken: String) async {
-        _ = try? await request(method: "POST", path: "logout", accessToken: accessToken)
+        _ = try? await request(
+            method: "POST", path: "logout", queryItems: [URLQueryItem(name: "scope", value: "local")], accessToken: accessToken
+        )
     }
 
     private func decodeSession(_ data: Data) throws -> SupabaseAuthSession {

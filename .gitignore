@@ -15,3 +15,7 @@ xcuserdata/
 !.env.example
 .workbuddy/
 logs/
+Android/.gradle/
+Android/.gradle-user-home/
+Android/.kotlin/
+Android/local.properties

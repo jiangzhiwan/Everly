@@ -106,14 +106,14 @@ final class EverlyCloudChatService {
     /// Provider-neutral message → OpenAI wire format.
     private static func wireMessages(_ messages: [ChatCompletionMessage]) -> [[String: Any?]] {
         messages.map { message in
-            let textPart: [String: String] = [
+            let textPart: [String: Any] = [
                 "type": "text",
                 "text": message.content.isEmpty ? " " : message.content,
             ]
-            let imageParts: [[String: String]] = message.images.map { image in
+            let imageParts: [[String: Any]] = message.images.map { image in
                 [
                     "type": "image_url",
-                    "url": "data:\(image.mimeType);base64,\(image.data.base64EncodedString())",
+                    "image_url": ["url": "data:\(image.mimeType);base64,\(image.data.base64EncodedString())"],
                 ]
             }
             let contentValue: Any

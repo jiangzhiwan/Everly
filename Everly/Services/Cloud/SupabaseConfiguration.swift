@@ -67,6 +67,10 @@ enum SupabaseError: Error, Equatable {
         if code == "otp_expired" || code == "otp_disabled" {
             return .verificationCodeInvalid
         }
+        if ["refresh_token_not_found", "refresh_token_already_used", "session_not_found",
+            "user_not_found", "session_expired", "bad_jwt"].contains(code) {
+            return .authenticationRequired
+        }
         if code == "validation_failed" || code == "bad_json" {
             return .invalidResponse
         }

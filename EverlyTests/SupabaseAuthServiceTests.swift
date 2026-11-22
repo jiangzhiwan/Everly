@@ -154,6 +154,7 @@ final class SupabaseAuthServiceTests: XCTestCase {
         XCTAssertEqual(unwrapped.accessToken, "at")
         XCTAssertEqual(unwrapped.refreshToken, "rt")
         XCTAssertEqual(unwrapped.user.email, "auto@example.com")
+        XCTAssertEqual(unwrapped.expiresIn, 3600)
     }
 
     // MARK: - Reset flow
@@ -169,8 +170,11 @@ final class SupabaseAuthServiceTests: XCTestCase {
         ])
         let result = try await makeService(transport).resetPassword(email: "r@example.com", code: "654321", password: "newsecret")
         XCTAssertEqual(transport.calls.count, 2)
-        XCTAssertEqual(transport.calls[0].url.path, transport.calls[0].url.path) // sanity
         XCTAssertTrue(transport.calls[0].url.path.hasSuffix("/auth/v1/verify"))
+        let verification = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: XCTUnwrap(transport.calls[0].body)
+        ) as? [String: String])
+        XCTAssertEqual(verification["type"], "recovery")
         XCTAssertEqual(transport.calls[1].method, "PUT")
         XCTAssertTrue(transport.calls[1].url.path.hasSuffix("/auth/v1/user"))
         XCTAssertEqual(result.accessToken, "at")

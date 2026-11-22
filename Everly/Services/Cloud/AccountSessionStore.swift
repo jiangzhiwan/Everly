@@ -39,7 +39,10 @@ final class AccountSessionStore: ObservableObject {
     /// Generation counter so a stale async operation cannot overwrite state
     /// after logout or a newer login.
     private var sessionGeneration = 0
-    private var refreshTask: Task<Void, Never>?
+    private var accountRefreshTask: Task<Void, Never>?
+    private var tokenRefreshTask: Task<SupabaseAuthSession, Error>?
+    private var profileRevision = 0
+    private var accountRevision = 0
 
     init(
         authService: any SupabaseAuthServicing = SupabaseAuthService(),
@@ -69,27 +72,25 @@ final class AccountSessionStore: ObservableObject {
         do {
             let session = try await authService.refresh(refreshToken: refreshToken)
             guard sessionGeneration == generation else { return }
-            adopt(session: session, persist: false)
-            await refreshAccountData(generation: generation)
+            adopt(session: session)
         } catch {
             guard sessionGeneration == generation else { return }
-            // A rejected refresh token means the session is gone server-side.
-            CloudCredentialStore.clear()
+            if case SupabaseError.authenticationRequired = error {
+                CloudCredentialStore.clear()
+            }
         }
     }
 
     // MARK: - Login / register / reset
 
     func login(email: String, password: String) async {
-        let generation = beginSessionOperation()
-        isCloudBusy = true
-        defer { isCloudBusy = false }
+        guard let generation = beginAuthOperation() else { return }
+        defer { endBusyOperation(generation) }
         do {
             let session = try await authService.login(email: email, password: password)
             guard sessionGeneration == generation else { return }
-            adopt(session: session, persist: true)
+            adopt(session: session)
             lastMessage = AppLocalization.string("登录成功。")
-            await refreshAccountData(generation: generation)
         } catch {
             guard sessionGeneration == generation else { return }
             lastMessage = friendlyMessage(for: error)
@@ -97,15 +98,13 @@ final class AccountSessionStore: ObservableObject {
     }
 
     func loginWithCode(email: String, code: String) async {
-        let generation = beginSessionOperation()
-        isCloudBusy = true
-        defer { isCloudBusy = false }
+        guard let generation = beginAuthOperation() else { return }
+        defer { endBusyOperation(generation) }
         do {
             let session = try await authService.loginWithOTP(email: email, code: code)
             guard sessionGeneration == generation else { return }
-            adopt(session: session, persist: true)
+            adopt(session: session)
             lastMessage = AppLocalization.string("登录成功。")
-            await refreshAccountData(generation: generation)
         } catch {
             guard sessionGeneration == generation else { return }
             lastMessage = friendlyMessage(for: error)
@@ -113,9 +112,8 @@ final class AccountSessionStore: ObservableObject {
     }
 
     func sendLoginCode(email: String) async -> Bool {
-        let generation = beginSessionOperation()
-        isCloudBusy = true
-        defer { isCloudBusy = false }
+        guard let generation = beginAuthOperation() else { return false }
+        defer { endBusyOperation(generation) }
         do {
             try await authService.sendOTP(email: email)
             guard sessionGeneration == generation else { return false }
@@ -129,17 +127,15 @@ final class AccountSessionStore: ObservableObject {
     }
 
     func register(email: String, password: String) async -> Bool {
-        let generation = beginSessionOperation()
-        isCloudBusy = true
-        defer { isCloudBusy = false }
+        guard let generation = beginAuthOperation() else { return false }
+        defer { endBusyOperation(generation) }
         do {
             let response = try await authService.register(email: email, password: password)
             guard sessionGeneration == generation else { return false }
             if let session = response.session {
                 // Auto-confirm configuration: logged in immediately.
-                adopt(session: session, persist: true)
+                adopt(session: session)
                 lastMessage = AppLocalization.string("注册成功。")
-                await refreshAccountData(generation: generation)
             } else {
                 lastMessage = AppLocalization.string("注册成功，验证码已发送到邮箱。")
             }
@@ -152,15 +148,13 @@ final class AccountSessionStore: ObservableObject {
     }
 
     func verifyRegistration(email: String, code: String) async {
-        let generation = beginSessionOperation()
-        isCloudBusy = true
-        defer { isCloudBusy = false }
+        guard let generation = beginAuthOperation() else { return }
+        defer { endBusyOperation(generation) }
         do {
             let session = try await authService.verifyRegistration(email: email, code: code)
             guard sessionGeneration == generation else { return }
-            adopt(session: session, persist: true)
+            adopt(session: session)
             lastMessage = AppLocalization.string("邮箱验证成功。")
-            await refreshAccountData(generation: generation)
         } catch {
             guard sessionGeneration == generation else { return }
             lastMessage = friendlyMessage(for: error)
@@ -169,9 +163,8 @@ final class AccountSessionStore: ObservableObject {
 
     @discardableResult
     func resendRegistrationEmail(email: String) async -> Bool {
-        let generation = beginSessionOperation()
-        isCloudBusy = true
-        defer { isCloudBusy = false }
+        guard let generation = beginAuthOperation() else { return false }
+        defer { endBusyOperation(generation) }
         do {
             try await authService.resendRegistrationEmail(email: email)
             guard sessionGeneration == generation else { return false }
@@ -185,9 +178,8 @@ final class AccountSessionStore: ObservableObject {
     }
 
     func requestPasswordReset(email: String) async -> Bool {
-        let generation = beginSessionOperation()
-        isCloudBusy = true
-        defer { isCloudBusy = false }
+        guard let generation = beginAuthOperation() else { return false }
+        defer { endBusyOperation(generation) }
         do {
             try await authService.requestPasswordReset(email: email)
             guard sessionGeneration == generation else { return false }
@@ -201,15 +193,13 @@ final class AccountSessionStore: ObservableObject {
     }
 
     func resetPassword(email: String, code: String, password: String) async {
-        let generation = beginSessionOperation()
-        isCloudBusy = true
-        defer { isCloudBusy = false }
+        guard let generation = beginAuthOperation() else { return }
+        defer { endBusyOperation(generation) }
         do {
             let session = try await authService.resetPassword(email: email, code: code, password: password)
             guard sessionGeneration == generation else { return }
-            adopt(session: session, persist: true)
+            adopt(session: session)
             lastMessage = AppLocalization.string("密码已重置并登录。")
-            await refreshAccountData(generation: generation)
         } catch {
             guard sessionGeneration == generation else { return }
             lastMessage = friendlyMessage(for: error)
@@ -224,34 +214,27 @@ final class AccountSessionStore: ObservableObject {
             let service = authService
             Task.detached { await service.logout(accessToken: session.accessToken) }
         }
-        CloudCredentialStore.clear()
-        session = nil
-        isAuthenticated = false
-        accountState = nil
-        cloudProfile = nil
-        avatarURL = nil
+        clearSession()
         lastMessage = AppLocalization.string("已退出登录。")
     }
 
     /// Deletes the cloud account. Local data is untouched; the caller offers
     /// the user that choice separately.
     func deleteAccount(confirmEmail: String) async -> Bool {
-        guard let session else { return false }
+        guard session != nil, !isCloudBusy else { return false }
         let generation = sessionGeneration
         isCloudBusy = true
-        defer { isCloudBusy = false }
+        defer { endBusyOperation(generation) }
         do {
-            try await accountService.deleteAccount(email: confirmEmail, accessToken: session.accessToken)
+            let token = try await currentAccessToken()
+            try await accountService.deleteAccount(email: confirmEmail, accessToken: token)
             guard sessionGeneration == generation else { return false }
-            CloudCredentialStore.clear()
-            self.session = nil
-            isAuthenticated = false
-            accountState = nil
-            cloudProfile = nil
-            avatarURL = nil
+            _ = beginSessionOperation()
+            clearSession()
             lastMessage = AppLocalization.string("账号已注销，云端数据已删除。")
             return true
         } catch {
+            guard sessionGeneration == generation else { return false }
             lastMessage = friendlyMessage(for: error)
             return false
         }
@@ -261,26 +244,55 @@ final class AccountSessionStore: ObservableObject {
 
     /// Refreshes state + profile. Any caller of a cloud-capable feature can
     /// request this to re-sync balances.
-    func refreshAccountData(generation: Int? = nil) async {
-        let currentGeneration = generation ?? sessionGeneration
-        guard let session else { return }
+    func refreshAccountData() async {
+        await startAccountRefresh()?.value
+    }
+
+    @discardableResult
+    private func startAccountRefresh() -> Task<Void, Never>? {
+        if let accountRefreshTask { return accountRefreshTask }
+        guard let session else { return nil }
+        let generation = sessionGeneration
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.fetchAccountData(userID: session.user.id, generation: generation)
+            if self.sessionGeneration == generation { self.accountRefreshTask = nil }
+        }
+        accountRefreshTask = task
+        return task
+    }
+
+    private func fetchAccountData(userID: UUID, generation: Int) async {
+        let token: String
         do {
-            async let state = accountService.accountState(accessToken: session.accessToken)
-            async let profile = profileService.fetch(userID: session.user.id, accessToken: session.accessToken)
-            let (stateValue, profileValue) = try await (state, profile)
-            guard sessionGeneration == currentGeneration else { return }
-            accountState = stateValue
-            cloudProfile = profileValue
-            avatarURL = profileValue?.avatarURL
+            token = try await currentAccessToken()
         } catch {
-            guard sessionGeneration == currentGeneration else { return }
-            // A failed refresh keeps the previous state; surface only auth loss.
-            if case SupabaseError.authenticationRequired = error {
-                CloudCredentialStore.clear()
-                self.session = nil
-                isAuthenticated = false
-                lastMessage = AppLocalization.string("登录已过期，请重新登录。")
-            }
+            return
+        }
+        guard sessionGeneration == generation else { return }
+        async let state: Void = fetchAccountState(token: token, generation: generation, revision: accountRevision)
+        async let profile: Void = fetchProfile(userID: userID, token: token, generation: generation, revision: profileRevision)
+        _ = await (state, profile)
+    }
+
+    private func fetchAccountState(token: String, generation: Int, revision: Int) async {
+        do {
+            let value = try await accountService.accountState(accessToken: token)
+            guard sessionGeneration == generation, accountRevision == revision else { return }
+            accountState = value
+        } catch {
+            invalidateSessionIfRequired(error, token: token, generation: generation)
+        }
+    }
+
+    private func fetchProfile(userID: UUID, token: String, generation: Int, revision: Int) async {
+        do {
+            let value = try await profileService.fetch(userID: userID, accessToken: token)
+            guard sessionGeneration == generation, profileRevision == revision else { return }
+            cloudProfile = value
+            avatarURL = value?.avatarURL
+        } catch {
+            invalidateSessionIfRequired(error, token: token, generation: generation)
         }
     }
 
@@ -296,7 +308,7 @@ final class AccountSessionStore: ObservableObject {
         guard let session else { return }
         let generation = sessionGeneration
         isCloudBusy = true
-        defer { isCloudBusy = false }
+        defer { endBusyOperation(generation) }
         do {
             var profile = cloudProfile ?? SupabaseProfile(
                 id: session.user.id,
@@ -317,6 +329,7 @@ final class AccountSessionStore: ObservableObject {
             }
             let saved = try await profileService.save(profile, accessToken: session.accessToken)
             guard sessionGeneration == generation else { return }
+            profileRevision += 1
             cloudProfile = saved
             avatarURL = saved.avatarURL
         } catch {
@@ -331,7 +344,7 @@ final class AccountSessionStore: ObservableObject {
         guard let session else { return }
         let generation = sessionGeneration
         isCloudBusy = true
-        defer { isCloudBusy = false }
+        defer { endBusyOperation(generation) }
         do {
             let state = try await accountService.checkout(
                 productCode: productCode,
@@ -339,6 +352,7 @@ final class AccountSessionStore: ObservableObject {
                 accessToken: session.accessToken
             )
             guard sessionGeneration == generation else { return }
+            accountRevision += 1
             accountState = state
             lastMessage = AppLocalization.string("购买成功。")
         } catch {
@@ -351,12 +365,13 @@ final class AccountSessionStore: ObservableObject {
         guard let session else { return }
         let generation = sessionGeneration
         isCloudBusy = true
-        defer { isCloudBusy = false }
+        defer { endBusyOperation(generation) }
         do {
             let state = try await accountService.cancelSubscriptionAtPeriodEnd(
                 accessToken: session.accessToken
             )
             guard sessionGeneration == generation else { return }
+            accountRevision += 1
             accountState = state
             lastMessage = AppLocalization.string("已取消自动续订，到期后降为 Free。")
         } catch {
@@ -383,13 +398,32 @@ final class AccountSessionStore: ObservableObject {
 
     /// Returns a fresh access token, refreshing when close to expiry.
     func currentAccessToken() async throws -> String {
-        guard var session else { throw SupabaseError.authenticationRequired }
-        if session.isExpiring {
-            session = try await authService.refresh(refreshToken: session.refreshToken)
-            try? CloudCredentialStore.save(refreshToken: session.refreshToken)
-            self.session = session
+        guard let session else { throw SupabaseError.authenticationRequired }
+        guard session.isExpiring else { return session.accessToken }
+        let generation = sessionGeneration
+        if tokenRefreshTask == nil {
+            tokenRefreshTask = Task { [weak self] in
+                guard let self else { throw CancellationError() }
+                defer {
+                    if generation == self.sessionGeneration { self.tokenRefreshTask = nil }
+                }
+                do {
+                    let refreshed = try await self.authService.refresh(refreshToken: session.refreshToken)
+                    guard generation == self.sessionGeneration else { throw CancellationError() }
+                    guard refreshed.user.id == session.user.id else { throw SupabaseError.authenticationRequired }
+                    self.persistRefreshToken(refreshed.refreshToken)
+                    self.session = refreshed
+                    return refreshed
+                } catch {
+                    self.invalidateSessionIfRequired(error, token: session.accessToken, generation: generation)
+                    throw error
+                }
+            }
         }
-        return session.accessToken
+        guard let task = tokenRefreshTask else { throw CancellationError() }
+        let refreshed = try await task.value
+        guard generation == sessionGeneration else { throw CancellationError() }
+        return refreshed.accessToken
     }
 
     /// Streams a chat completion through the billing gateway.
@@ -423,16 +457,58 @@ final class AccountSessionStore: ObservableObject {
 
     private func beginSessionOperation() -> Int {
         sessionGeneration += 1
-        refreshTask?.cancel()
-        refreshTask = nil
+        accountRefreshTask?.cancel()
+        accountRefreshTask = nil
+        tokenRefreshTask?.cancel()
+        tokenRefreshTask = nil
+        isRestoring = false
+        isCloudBusy = false
         return sessionGeneration
     }
 
-    private func adopt(session: SupabaseAuthSession, persist: Bool) {
+    private func adopt(session: SupabaseAuthSession) {
+        persistRefreshToken(session.refreshToken)
         self.session = session
         isAuthenticated = true
-        if persist {
-            try? CloudCredentialStore.save(refreshToken: session.refreshToken)
+        startAccountRefresh()
+    }
+
+    private func persistRefreshToken(_ token: String) {
+        do {
+            try CloudCredentialStore.save(refreshToken: token)
+        } catch {
+            CloudCredentialStore.clear()
+        }
+    }
+
+    private func invalidateSessionIfRequired(_ error: Error, token: String, generation: Int) {
+        guard generation == sessionGeneration, session?.accessToken == token,
+              case SupabaseError.authenticationRequired = error else { return }
+        _ = beginSessionOperation()
+        clearSession()
+        lastMessage = AppLocalization.string("登录已过期，请重新登录。")
+    }
+
+    private func clearSession() {
+        CloudCredentialStore.clear()
+        session = nil
+        isAuthenticated = false
+        accountState = nil
+        cloudProfile = nil
+        avatarURL = nil
+    }
+
+    private func beginAuthOperation() -> Int? {
+        guard !isCloudBusy, !isAuthenticated else { return nil }
+        let generation = beginSessionOperation()
+        isCloudBusy = true
+        lastMessage = nil
+        return generation
+    }
+
+    private func endBusyOperation(_ generation: Int) {
+        if sessionGeneration == generation {
+            isCloudBusy = false
         }
     }
 

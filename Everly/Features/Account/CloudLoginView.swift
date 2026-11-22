@@ -4,7 +4,7 @@ import SwiftUI
 /// registration with email confirmation, and password reset.
 struct CloudLoginView: View {
     @State private var mode: LoginMode = .password
-    let store: AccountSessionStore
+    @ObservedObject var store: AccountSessionStore
     let onFinished: () -> Void
 
     enum LoginMode: String, CaseIterable, Identifiable {
@@ -33,6 +33,7 @@ struct CloudLoginView: View {
                 items: [LoginMode.password, .code],
                 title: { $0.title }
             )
+            .disabled(store.isCloudBusy)
             .padding(.horizontal, 24)
             .padding(.bottom, 18)
 
@@ -44,23 +45,23 @@ struct CloudLoginView: View {
                     case .password:
                         PasswordLoginForm(
                             store: store, onFinished: onFinished,
-                            switchToReset: { mode = .reset },
-                            switchToRegister: { mode = .register }
+                            switchToReset: { changeMode(to: .reset) },
+                            switchToRegister: { changeMode(to: .register) }
                         )
                     case .code:
                         CodeLoginForm(
                             store: store, onFinished: onFinished,
-                            switchToRegister: { mode = .register }
+                            switchToRegister: { changeMode(to: .register) }
                         )
                     case .register:
                         RegisterForm(
                             store: store, onFinished: onFinished,
-                            switchToLogin: { mode = .password }
+                            switchToLogin: { changeMode(to: .password) }
                         )
                     case .reset:
                         ResetPasswordForm(
                             store: store, onFinished: onFinished,
-                            switchToLogin: { mode = .password }
+                            switchToLogin: { changeMode(to: .password) }
                         )
                     }
                 }
@@ -75,6 +76,14 @@ struct CloudLoginView: View {
         // always collapses on an explicit blur, not just on scroll.
         .dismissKeyboardOnTap()
         .everlyPageBackground()
+        .onChange(of: mode) {
+            store.lastMessage = nil
+        }
+    }
+
+    private func changeMode(to nextMode: LoginMode) {
+        guard !store.isCloudBusy else { return }
+        mode = nextMode
     }
 
     private var header: some View {
