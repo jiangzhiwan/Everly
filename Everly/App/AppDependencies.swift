@@ -64,6 +64,8 @@ final class AppDependencies {
     let socialGroupRepository: any SocialGroupRepository
     let automationBudget: AutomationBudget
     let automationPreferencesStore: any AutomationPreferencesStoring
+    /// Cloud account session shared across features (login, billing, gateway).
+    let accountSession: AccountSessionStore
 
     init(
         modelContainer: ModelContainer,
@@ -94,7 +96,11 @@ final class AppDependencies {
         displayPreferencesStore: (any DisplayPreferencesStoring)? = nil,
         automationPreferencesStore: (any AutomationPreferencesStoring)? = nil,
         automationNow: @escaping @MainActor () -> Date = { .now },
-        localIssueRecorder: LocalIssueRecorder = LocalIssueRecorder()
+        localIssueRecorder: LocalIssueRecorder = LocalIssueRecorder(),
+        /// Shared cloud session. The root view owns one instance so the login
+        /// gate, the shell features and the account pages observe the same
+        /// session lifecycle.
+        accountSession: AccountSessionStore? = nil
     ) {
         let context = modelContainer.mainContext
         self.localIssueRecorder = localIssueRecorder
@@ -165,6 +171,7 @@ final class AppDependencies {
             persisted: .init(context: context, kind: .automation),
             fallback: automationPreferencesStore ?? TransientAutomationPreferencesStore()
         )
+        self.accountSession = accountSession ?? AccountSessionStore()
         backupArchive = BackupArchive(mediaStore: mediaStore)
         backupSnapshotRepository = SwiftDataBackupSnapshotRepository(
             context: context, display: self.displayPreferencesStore, automation: self.automationPreferencesStore
@@ -274,7 +281,7 @@ final class AppDependencies {
         )
     }
 
-    static func live() throws -> AppDependencies {
+    static func live(accountSession: AccountSessionStore? = nil) throws -> AppDependencies {
         let storage = try EverlyStorageLocation.live()
         let container = try EverlyModelContainerFactory.make(storage: storage)
         try SwiftDataLocalWorkTracker(context: container.mainContext).recoverInterruptedWork(at: .now)
@@ -283,7 +290,8 @@ final class AppDependencies {
             mediaStore: LocalMediaStore(applicationSupportURL: storage.directory),
             displayPreferencesStore: DefaultsDisplayPreferencesStore(),
             automationPreferencesStore: DefaultsAutomationPreferencesStore(),
-            localIssueRecorder: LocalIssueRecorder(directory: storage.directory)
+            localIssueRecorder: LocalIssueRecorder(directory: storage.directory),
+            accountSession: accountSession
         )
     }
 
@@ -311,7 +319,8 @@ final class AppDependencies {
         proactiveIntervalScheduler: any ProactiveIntervalScheduling = SystemProactiveIntervalScheduler(),
         clipboardWriter: (any ClipboardWriting)? = nil,
         characterCardImporter: (any CharacterCardImporting)? = nil,
-        mediaDownloadPolicy: (any MediaDownloadPolicyManaging)? = nil
+        mediaDownloadPolicy: (any MediaDownloadPolicyManaging)? = nil,
+        accountSession: AccountSessionStore? = nil
     ) throws -> AppDependencies {
         try AppDependencies(
             modelContainer: EverlyModelContainerFactory.make(isStoredInMemoryOnly: true),
@@ -338,11 +347,12 @@ final class AppDependencies {
             proactiveIntervalScheduler: proactiveIntervalScheduler,
             clipboardWriter: clipboardWriter,
             characterCardImporter: characterCardImporter,
-            mediaDownloadPolicy: mediaDownloadPolicy
+            mediaDownloadPolicy: mediaDownloadPolicy,
+            accountSession: accountSession
         )
     }
 
-    static func uiTesting() throws -> AppDependencies {
+    static func uiTesting(accountSession: AccountSessionStore? = nil) throws -> AppDependencies {
         let mediaURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("Everly-UITests", isDirectory: true)
         let arguments = ProcessInfo.processInfo.arguments
@@ -403,7 +413,8 @@ final class AppDependencies {
             healthService: usesLifeDataFixture ? UITestingHealthSummaryService() : nil,
             characterCardImporter: usesCharacterCardFixture
                 ? CharacterCardImporter(remoteFetcher: UITestingCharacterCardFetcher())
-                : nil
+                : nil,
+            accountSession: accountSession
         )
         if usesChatFixture {
             try dependencies.seedChatUITestFixture()

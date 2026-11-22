@@ -146,6 +146,6 @@ struct SettingsActionRow: View {
 
 struct SettingsDivider: View {
     var body: some View {
-        Divider().padding(.leading, 58)
+        EverlyDivider(inset: 58)
     }
 }

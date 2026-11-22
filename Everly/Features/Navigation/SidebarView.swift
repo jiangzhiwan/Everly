@@ -63,7 +63,8 @@ struct SidebarView: View {
                 }
             }
 
-            Divider().padding(.vertical, 16)
+            EverlyDivider()
+                .padding(.vertical, 16)
             auxiliaryButton("设置", icon: "gearshape", id: "navigation.settings", action: openSettings)
             auxiliaryButton("帮助与反馈", icon: "questionmark.circle", id: "navigation.help", action: openHelp)
         }
@@ -82,28 +83,51 @@ struct SidebarView: View {
     }
 
     private var profileHeader: some View {
-        EverlyPressable(action: openProfile) {
-            HStack(spacing: 13) {
-                UserAvatarView(
-                    data: currentUserAvatarData,
-                    shortName: currentUser.shortName,
-                    size: 54
-                )
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(currentUser.name)
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(EverlyTheme.ink)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(2)
-                    Text("我的")
-                        .font(.caption)
-                        .foregroundStyle(EverlyTheme.muted)
+        // The profile block lives in its own card layer so it reads as the
+        // first-class header of the drawer: a rounded surface above the
+        // artwork, a white hairline stroke matching the row circles, and a
+        // soft rose shadow that lifts it off the canvas. The card keeps an
+        // explicit inset from the drawer border and a tight shadow so neither
+        // the card nor its glow reaches past the drawer's hairline edge.
+        EverlyCard(
+            fill: EverlyTheme.cardSurface.opacity(0.92),
+            radius: 18,
+            stroke: .white.opacity(0.78),
+            strokeWidth: 1,
+            shadowColor: EverlyTheme.pinkDeep.opacity(0.12),
+            shadowRadius: 7,
+            padding: 14
+        ) {
+            EverlyPressable(action: openProfile) {
+                HStack(spacing: 13) {
+                    UserAvatarView(
+                        data: currentUserAvatarData,
+                        shortName: currentUser.shortName,
+                        size: 54
+                    )
+                    .overlay {
+                        Circle().stroke(.white.opacity(0.72), lineWidth: 1)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(currentUser.name)
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(EverlyTheme.ink)
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(2)
+                        Text("我的")
+                            .font(.caption)
+                            .foregroundStyle(EverlyTheme.muted)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(EverlyTheme.ink.opacity(0.55))
                 }
-                Spacer(minLength: 4)
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
         }
         .accessibilityIdentifier("navigation.profile")
+        .padding(.horizontal, 4)
     }
 
     private var backToChatButton: some View {

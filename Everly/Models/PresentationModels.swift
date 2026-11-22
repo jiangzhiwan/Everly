@@ -43,6 +43,7 @@ enum AppSheet: String, Identifiable {
     case newConversation
     case newMoment
     case visibleContentSearch
+    case cloudLogin
 
     var id: String { rawValue }
 }
@@ -57,6 +58,7 @@ enum RelationshipRoute: Hashable {
 
 enum ProfileRoute: String, Hashable {
     case personalProfile
+    case cloudAccount
     case display
     case modelServices
     case notifications

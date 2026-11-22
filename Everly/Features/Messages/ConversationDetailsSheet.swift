@@ -63,66 +63,98 @@ struct ConversationDetailsSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section("会话") {
-                    LabeledContent("名称", value: conversation.title)
-                    LabeledContent(
-                        "类型",
-                        value: conversation.kind == .group
-                            ? AppLocalization.format("member_count_format", participants.count)
-                            : AppLocalization.string("私聊")
-                    )
-                    if let groupSettings {
-                        LabeledContent("回复模式", value: groupSettings.replyMode.localizedTitle)
-                        EverlyButton(role: .quiet, action: {
-                            isEditingGroup = true
-                        }) {
-                            Label("编辑群聊", systemImage: "slider.horizontal.3")
+            ScrollView {
+                VStack(alignment: .leading, spacing: EverlyMetrics.sectionSpacing) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        detailRow("会话名称", value: conversation.title)
+                        EverlyDivider(inset: 12)
+                        detailRow(
+                            "类型",
+                            value: conversation.kind == .group
+                                ? AppLocalization.format("member_count_format", participants.count)
+                                : AppLocalization.string("私聊")
+                        )
+                        if let groupSettings {
+                            EverlyDivider(inset: 12)
+                            detailRow("回复模式", value: groupSettings.replyMode.localizedTitle)
+                            EverlyButton(role: .quiet, action: {
+                                isEditingGroup = true
+                            }) {
+                                Label("编辑群聊", systemImage: "slider.horizontal.3")
+                            }
+                            .accessibilityIdentifier("group.edit")
+                        } else if let onOpenRelationship {
+                            if let anniversary = relationshipAnniversary {
+                                EverlyDivider(inset: 12)
+                                detailRow(
+                                    "关系纪念日",
+                                    value: anniversary.formatted(date: .abbreviated, time: .omitted)
+                                )
+                                .accessibilityIdentifier("conversation.anniversary")
+                            }
+                            EverlyButton(role: .quiet, action: onOpenRelationship) {
+                                Label("关系详情", systemImage: "person.2")
+                            }
+                            .accessibilityIdentifier("conversation.relationshipDetails")
                         }
-                        .accessibilityIdentifier("group.edit")
-                    } else if let onOpenRelationship {
-                        if let anniversary = relationshipAnniversary {
-                            LabeledContent(
-                                "关系纪念日", value: anniversary.formatted(date: .abbreviated, time: .omitted)
-                            )
-                            .accessibilityIdentifier("conversation.anniversary")
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .everlySurface()
+
+                    if groupSettings != nil {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("成员")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(EverlyTheme.textSecondary)
+                            ForEach(participants) { participant in
+                                Label(participant.name, systemImage: "person.fill")
+                                    .foregroundStyle(EverlyTheme.textPrimary)
+                            }
                         }
-                        Button(action: onOpenRelationship) {
-                            Label("关系详情", systemImage: "person.2")
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .everlySurface()
+                    }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        EverlySegmentedControl(
+                            selection: voiceReplyModeBinding,
+                            items: VoiceReplyMode.allCases,
+                            title: { $0.title },
+                            accessibilityIdentifier: "conversation.voiceReplies"
+                        )
+                        Text(voiceReplyMode == .generatedVoice ? "角色回复将同时生成语音" : "角色仅回复文字")
+                            .font(.caption)
+                            .foregroundStyle(EverlyTheme.textSecondary)
+                        EverlyPressable(action: onTogglePin) {
+                            Label(conversation.isPinned ? "取消置顶" : "置顶", systemImage: "pin")
+                                .foregroundStyle(EverlyTheme.textPrimary)
+                                .frame(maxWidth: .infinity, minHeight: EverlyMetrics.minimumTapSize, alignment: .leading)
                         }
-                        .accessibilityIdentifier("conversation.relationshipDetails")
+                        EverlyPressable(action: { showsUnsupportedNotice = true }) {
+                            Label("消息免打扰", systemImage: "bell.slash")
+                                .foregroundStyle(EverlyTheme.textPrimary)
+                                .frame(maxWidth: .infinity, minHeight: EverlyMetrics.minimumTapSize, alignment: .leading)
+                        }
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .everlySurface()
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        EverlyButton(role: .destructive, action: onClear) {
+                            Text("清空全部消息")
+                        }
+                        EverlyButton(role: .destructive, action: onDelete) {
+                            Text("删除会话")
+                        }
                     }
                 }
-                if groupSettings != nil {
-                    Section("成员") {
-                        ForEach(participants) { participant in
-                            Label(participant.name, systemImage: "person.fill")
-                        }
-                    }
-                }
-                Section {
-                    EverlySegmentedControl(
-                        selection: voiceReplyModeBinding,
-                        items: VoiceReplyMode.allCases,
-                        title: { $0.title },
-                        accessibilityIdentifier: "conversation.voiceReplies"
-                    )
-                    Text(voiceReplyMode == .generatedVoice ? "角色回复将同时生成语音" : "角色仅回复文字")
-                        .font(.caption)
-                        .foregroundStyle(EverlyTheme.textSecondary)
-                    EverlyPressable(action: onTogglePin) {
-                        Label(conversation.isPinned ? "取消置顶" : "置顶", systemImage: "pin")
-                    }
-                    EverlyPressable(action: { showsUnsupportedNotice = true }) {
-                        Label("消息免打扰", systemImage: "bell.slash")
-                    }
-                }
-                Section {
-                    Button("清空全部消息", role: .destructive, action: onClear)
-                    Button("删除会话", role: .destructive, action: onDelete)
-                }
+                .padding(EverlyMetrics.pagePadding)
+                .padding(.bottom, EverlyMetrics.scrollBottomPadding)
             }
-            .scrollContentBackground(.hidden)
+            .scrollIndicators(.hidden)
             .everlyPageBackground()
             .dismissKeyboardOnTap()
             .navigationTitle("会话详情")
@@ -163,6 +195,18 @@ struct ConversationDetailsSheet: View {
                 onToggleVoiceReplies(mode == .generatedVoice)
             }
         )
+    }
+
+    private func detailRow(_ title: String, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(LocalizedStringKey(title))
+                .foregroundStyle(EverlyTheme.textSecondary)
+            Spacer(minLength: 12)
+            Text(value)
+                .foregroundStyle(EverlyTheme.textPrimary)
+                .multilineTextAlignment(.trailing)
+        }
+        .frame(minHeight: EverlyMetrics.minimumTapSize, alignment: .center)
     }
 
 }

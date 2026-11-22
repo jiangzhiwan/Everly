@@ -16,13 +16,20 @@ struct BackupRestoreView: View {
         SettingsPage(title: "从备份恢复", onBack: { dismiss() }) {
             if let completed = viewModel.completed {
                 SettingsSection(title: "恢复完成") { summary(completed) }
-                Button("好") { dismiss() }
+                EverlyButton(role: .quiet) { dismiss() } label: {
+                    Text("好")
+                }
             } else if viewModel.isBusy {
-                let title: LocalizedStringKey = viewModel.isRestoring ? "正在合并备份…" : "正在验证备份…"
-                ProgressView(title)
-                    .accessibilityIdentifier("backup.restoreProgress")
-                Button("取消", action: viewModel.cancel)
-                    .accessibilityIdentifier("backup.cancelRestore")
+                EverlyProgressView(
+                    viewModel.isRestoring
+                        ? AppLocalization.string("正在合并备份…")
+                        : AppLocalization.string("正在验证备份…")
+                )
+                .accessibilityIdentifier("backup.restoreProgress")
+                EverlyButton(role: .quiet, action: viewModel.cancel) {
+                    Text("取消")
+                }
+                .accessibilityIdentifier("backup.cancelRestore")
             } else if let confirmation = viewModel.confirmation {
                 SettingsSection(title: "确认合并恢复") { summary(confirmation) }
                 EverlyButton(role: .prominent, action: {
@@ -31,8 +38,10 @@ struct BackupRestoreView: View {
                     Label("合并恢复", systemImage: "arrow.triangle.merge")
                 }
                 .accessibilityIdentifier("backup.commitRestore")
-                Button("取消", action: viewModel.cancel)
-                    .accessibilityIdentifier("backup.cancelRestore")
+                EverlyButton(role: .quiet, action: viewModel.cancel) {
+                    Text("取消")
+                }
+                .accessibilityIdentifier("backup.cancelRestore")
             } else {
                 form
             }
@@ -63,15 +72,17 @@ struct BackupRestoreView: View {
 
     private var form: some View {
         SettingsSection(title: "备份文件") {
-            Button("选择备份文件") { showPicker = true }
-                .accessibilityIdentifier("backup.selectFile")
+            EverlyButton(role: .quiet) { showPicker = true } label: {
+                Label(AppLocalization.string("选择备份文件"), systemImage: "folder")
+            }
+            .accessibilityIdentifier("backup.selectFile")
             if let file {
                 Text(file.lastPathComponent)
                     .font(.footnote)
                     .lineLimit(2)
                     .truncationMode(.middle)
                 SettingsDivider()
-                SecureField("输入备份密码", text: $password)
+                EverlyTextField(placeholder: AppLocalization.string("输入备份密码"), text: $password, isSecure: true)
                     .accessibilityIdentifier("backup.restorePassword")
                 EverlyButton(role: .prominent, action: {
                     viewModel.verify(file: file, password: password)
@@ -87,10 +98,10 @@ struct BackupRestoreView: View {
 
     private func summary(_ value: BackupRestoreService.Summary) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            LabeledContent("新增记录", value: value.counts.inserted.formatted())
-            LabeledContent("更新记录", value: value.counts.updated.formatted())
-            LabeledContent("移除记录", value: value.counts.deleted.formatted())
-            LabeledContent("跳过的冲突或时间异常", value: value.counts.skipped.values.reduce(0, +).formatted())
+            EverlyLabeledRow(title: "新增记录", value: value.counts.inserted.formatted())
+            EverlyLabeledRow(title: "更新记录", value: value.counts.updated.formatted())
+            EverlyLabeledRow(title: "移除记录", value: value.counts.deleted.formatted())
+            EverlyLabeledRow(title: "跳过的冲突或时间异常", value: value.counts.skipped.values.reduce(0, +).formatted())
             if value.keylessServices > 0 {
                 Text("如供应商要求 API Key，请在模型服务中补充。")
                     .font(.footnote)

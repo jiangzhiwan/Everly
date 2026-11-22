@@ -243,36 +243,143 @@ struct EverlyDrawerBackground: View {
     }
 }
 
+private struct EverlyContentBottomKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 private struct EverlyPageBackgroundModifier: ViewModifier {
     @Environment(\.everlyPageTopInset) private var topInset
     @Environment(\.everlyDrawerTransform) private var transform
     var usesArtwork = true
+    /// Manually measured keyboard overlap with the content bottom. The page
+    /// opts out of system keyboard avoidance entirely because the child-level
+    /// `.ignoresSafeArea(.keyboard)` is unreliable for the taller password
+    /// AutoFill keyboard — measuring the frame keeps the artwork full-bleed
+    /// while the content avoids by exactly the overlap height.
+    @State private var keyboardOverlap: CGFloat = 0
+    @State private var keyboardAnimationDuration: Double = 0.25
+    /// The content's natural bottom edge in window coordinates, measured
+    /// before the keyboard padding is applied. Overlap must be computed from
+    /// this edge rather than the window bottom: sheets (login, search) end
+    /// above the home-indicator band or lift above the keyboard as a whole,
+    /// so padding the full keyboard height would leave a blank gap between
+    /// the content and the keyboard.
+    @State private var contentBottomInWindow: CGFloat = 0
+    /// Keyboard top edge in window coordinates while the keyboard is visible.
+    @State private var keyboardTopInWindow: CGFloat?
+
+    private static let probeLogger = SafeLogger(category: "KeyboardProbe")
+    private static let probeEnabled = ProcessInfo.processInfo.arguments.contains("-ui-keyboard-probe")
 
     func body(content: Content) -> some View {
-        ZStack {
-            if usesArtwork {
-                // The artwork counteracts the page's 2D drawer transform so
-                // the decorative strokes stay visually stable while the page
-                // translates, rotates and scales during the interactive reveal.
-                EverlyBackground()
-                    .ignoresSafeArea()
-                    .offset(x: transform.inverseOffset)
-                    .rotationEffect(transform.inverseRotation, anchor: .leading)
-                    .scaleEffect(transform.inverseScale, anchor: .leading)
-            } else {
-                Color(uiColor: .systemBackground)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Use the actual window safe-area height captured by the shell.
+            // safeAreaPadding is zero here because the shell is full-screen.
+            .padding(.top, topInset)
+            // Probe the natural content bottom before the keyboard padding is
+            // applied; see contentBottomInWindow for why the overlap can't be
+            // derived from the window bottom alone. The probe sits before the
+            // padding, so recomputing the overlap never feeds back into the
+            // measured geometry.
+            .background {
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: EverlyContentBottomKey.self,
+                        value: geo.frame(in: .global).maxY
+                    )
+                }
             }
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // Use the actual window safe-area height captured by the shell.
-                // safeAreaPadding is zero here because the shell is full-screen.
-                .padding(.top, topInset)
+            .onPreferenceChange(EverlyContentBottomKey.self) { bottom in
+                contentBottomInWindow = bottom
+                syncKeyboardOverlap(animated: false)
+            }
+            .padding(.bottom, keyboardOverlap)
+            .background {
+                ZStack {
+                    if usesArtwork {
+                        // The artwork counteracts the page's 2D drawer transform
+                        // so the decorative strokes stay visually stable while the
+                        // page translates, rotates and scales during the drawer.
+                        EverlyBackground()
+                            .ignoresSafeArea()
+                            .offset(x: transform.inverseOffset)
+                            .rotationEffect(transform.inverseRotation, anchor: .leading)
+                            .scaleEffect(transform.inverseScale, anchor: .leading)
+                    } else {
+                        Color(uiColor: .systemBackground)
+                            .ignoresSafeArea()
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .ignoresSafeArea(.container)
+            // The background layer fills the whole window; keyboard avoidance is
+            // applied to the content only, via the measured overlap padding.
+            .ignoresSafeArea(.keyboard)
+            .onReceive(NotificationCenter.default.publisher(
+                for: UIApplication.keyboardWillChangeFrameNotification
+            )) { notification in
+                guard let info = notification.userInfo,
+                      let endFrame = info[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+                let duration = (info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+                keyboardAnimationDuration = duration
+                keyboardTopInWindow = endFrame.minY
+                syncKeyboardOverlap(animated: true)
+                Self.probe("keyboardWillChangeFrame top=\(endFrame.minY) bottom=\(contentBottomInWindow)")
+            }
+            .onReceive(NotificationCenter.default.publisher(
+                for: UIApplication.keyboardWillHideNotification
+            )) { _ in
+                keyboardTopInWindow = nil
+                syncKeyboardOverlap(animated: true)
+                Self.probe("keyboardWillHide overlap=0")
+            }
+    }
+
+    /// Overlap = how far the keyboard rises above the content's own bottom
+    /// edge. Recomputed both when the keyboard frame changes and when the
+    /// content's laid-out bottom moves (e.g. a sheet lifting above the
+    /// keyboard), so the two edges always meet without a blank band.
+    private func syncKeyboardOverlap(animated: Bool) {
+        let windowBounds = UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            .first?.bounds ?? UIScreen.main.bounds
+        let contentBottom = contentBottomInWindow > 0
+            ? min(contentBottomInWindow, windowBounds.maxY)
+            : windowBounds.maxY
+        let target: CGFloat
+        if let keyboardTop = keyboardTopInWindow {
+            target = max(0, contentBottom - keyboardTop)
+        } else {
+            target = 0
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .scrollContentBackground(.hidden)
-        .ignoresSafeArea(.container)
+        guard keyboardOverlap != target else { return }
+        if animated {
+            withTransaction(transaction(duration: keyboardAnimationDuration)) { keyboardOverlap = target }
+        } else {
+            var t = Transaction()
+            t.animation = nil
+            withTransaction(t) { keyboardOverlap = target }
+        }
+        Self.probe("overlap=\(target) contentBottom=\(contentBottom) keyboardTop=\(keyboardTopInWindow.map(String.init(describing:)) ?? "hidden")")
+    }
+
+    private func transaction(duration: Double) -> Transaction {
+        var t = Transaction()
+        t.animation = duration > 0 ? .easeInOut(duration: duration) : nil
+        return t
+    }
+
+    private static func probe(_ message: String) {
+        guard probeEnabled else { return }
+        probeLogger.info(message)
+        // Mirror to stdout so the probe is visible in the plain Xcode console.
+        print("[KeyboardProbe] \(message)")
     }
 }
 

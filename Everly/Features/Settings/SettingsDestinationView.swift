@@ -11,12 +11,55 @@ struct SettingsDestinationView: View {
     let localIssuesViewModel: LocalIssuesViewModel
     let backupExportViewModel: BackupExportViewModel
     let backupRestoreViewModel: BackupRestoreViewModel
+    /// Cloud account session; present for the cloudAccount route.
+    var accountSession: AccountSessionStore?
     let beforeRestore: () async -> Void
     let onRestored: () async -> Void
     let onClearLocalData: (Set<LocalDataCategory>, Bool) async -> Bool
     let onDeleteModelConfigurations: () async -> Bool
     let onProfileSaved: () -> Void
+    let onCloudLoggedOut: (() -> Void)?
     let onBack: () -> Void
+
+    init(
+        route: ProfileRoute,
+        modelServicesViewModel: ModelServicesSettingsViewModel,
+        profileViewModel: ProfileFeatureViewModel,
+        displayViewModel: DisplaySettingsViewModel,
+        automationViewModel: AutomationSettingsViewModel,
+        lifeDataViewModel: LifeDataSettingsViewModel,
+        localDataViewModel: LocalDataSettingsViewModel,
+        localIssuesViewModel: LocalIssuesViewModel,
+        backupExportViewModel: BackupExportViewModel,
+        backupRestoreViewModel: BackupRestoreViewModel,
+        accountSession: AccountSessionStore? = nil,
+        beforeRestore: @escaping () async -> Void,
+        onRestored: @escaping () async -> Void,
+        onClearLocalData: @escaping (Set<LocalDataCategory>, Bool) async -> Bool,
+        onDeleteModelConfigurations: @escaping () async -> Bool,
+        onProfileSaved: @escaping () -> Void,
+        onCloudLoggedOut: (() -> Void)? = nil,
+        onBack: @escaping () -> Void
+    ) {
+        self.route = route
+        self.modelServicesViewModel = modelServicesViewModel
+        self.profileViewModel = profileViewModel
+        self.displayViewModel = displayViewModel
+        self.automationViewModel = automationViewModel
+        self.lifeDataViewModel = lifeDataViewModel
+        self.localDataViewModel = localDataViewModel
+        self.localIssuesViewModel = localIssuesViewModel
+        self.backupExportViewModel = backupExportViewModel
+        self.backupRestoreViewModel = backupRestoreViewModel
+        self.accountSession = accountSession
+        self.beforeRestore = beforeRestore
+        self.onRestored = onRestored
+        self.onClearLocalData = onClearLocalData
+        self.onDeleteModelConfigurations = onDeleteModelConfigurations
+        self.onProfileSaved = onProfileSaved
+        self.onCloudLoggedOut = onCloudLoggedOut
+        self.onBack = onBack
+    }
 
     @ViewBuilder
     var body: some View {
@@ -27,6 +70,16 @@ struct SettingsDestinationView: View {
                 onSaved: onProfileSaved,
                 onBack: onBack
             )
+        case .cloudAccount:
+            if let accountSession {
+                CloudAccountView(
+                    store: accountSession,
+                    onBack: onBack,
+                    onLoggedOut: { onCloudLoggedOut?() }
+                )
+            } else {
+                EverlyProgressView()
+            }
         case .modelServices:
             ModelServicesSettingsView(viewModel: modelServicesViewModel, onBack: onBack)
         case .display:

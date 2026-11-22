@@ -234,18 +234,19 @@ struct MessagesFeatureView: View {
                 if !viewModel.conversations.isEmpty {
                     HStack {
                         Spacer()
-                        Menu {
-                            Picker("会话排序", selection: $order) {
-                                ForEach(ConversationOrder.allCases) { option in
-                                    Text(option.title).tag(option)
+                        EverlyActionMenu(
+                            labelIcon: "arrow.up.arrow.down",
+                            label: order.title,
+                            accessibilityLabel: "会话排序",
+                            actions: ConversationOrder.allCases.map { option in
+                                EverlyActionMenu.Action(
+                                    id: option.title,
+                                    title: option.title
+                                ) {
+                                    withAnimation(EverlyKitMotion.selection) { order = option }
                                 }
                             }
-                        } label: {
-                            Label(order.title, systemImage: "arrow.up.arrow.down")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(EverlyTheme.textSecondary)
-                                .padding(.vertical, 8)
-                        }
+                        )
                         .accessibilityIdentifier("messages.order")
                     }
                 }

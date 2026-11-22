@@ -126,6 +126,24 @@ struct EverlySectionHeader: View {
     }
 }
 
+/// Drawn replacement for the system LabeledContent row: label on the leading
+/// edge, value trailing, both using theme text roles.
+struct EverlyLabeledRow: View {
+    let title: String
+    let value: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(LocalizedStringKey(title))
+                .foregroundStyle(EverlyTheme.textSecondary)
+            Spacer(minLength: 12)
+            Text(value)
+                .foregroundStyle(EverlyTheme.textPrimary)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+}
+
 struct EverlyUnreadBadge: View {
     let count: Int
 
@@ -185,15 +203,16 @@ extension View {
         // recognizer. A simultaneous gesture would resign the field during the
         // same event that is trying to focus it, making the keyboard disappear
         // immediately on some form surfaces.
-        gesture(
-            TapGesture().onEnded {
-                UIApplication.shared.sendAction(
-                    #selector(UIResponder.resignFirstResponder),
-                    to: nil,
-                    from: nil,
-                    for: nil
-                )
-            }
-        )
+        contentShape(Rectangle())
+            .gesture(
+                TapGesture().onEnded {
+                    UIApplication.shared.sendAction(
+                        #selector(UIResponder.resignFirstResponder),
+                        to: nil,
+                        from: nil,
+                        for: nil
+                    )
+                }
+            )
     }
 }

@@ -154,7 +154,7 @@ struct MomentComposerSheet: View {
             }
             .padding(12)
 
-            Divider().padding(.leading, 46)
+            EverlyDivider(inset: 46)
 
             HStack(spacing: 10) {
                 Image(systemName: "face.smiling")

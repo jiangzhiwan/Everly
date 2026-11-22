@@ -60,29 +60,35 @@ struct ChatEventComposerSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Picker("事件类型", selection: $kind) {
-                    ForEach(ChatEvent.Kind.allCases) { kind in
-                        Label(kind.title, systemImage: kind.icon).tag(kind)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    EverlyDropdown(selection: $kind, options: ChatEvent.Kind.allCases) { self.kindTitle($0) }
+                        .accessibilityIdentifier("chat.event.kind")
+
+                    EverlyTextField(placeholder: AppLocalization.string("事件标题"), text: $title)
+                        .accessibilityIdentifier("chat.event.title")
+
+                    EverlyDateField(AppLocalization.string("事件日期"), selection: $day)
+                        .accessibilityIdentifier("chat.event.date")
+
+                    if imageCount > 0 {
+                        Label(AppLocalization.format("chat_event_photo_count", imageCount), systemImage: "photo.on.rectangle")
+                            .font(.subheadline)
+                            .foregroundStyle(EverlyTheme.textSecondary)
+                    }
+                    if let errorMessage {
+                        Text(errorMessage).foregroundStyle(EverlyTheme.destructive)
+                    }
+                    if submission != nil {
+                        EverlyProgressView()
                     }
                 }
-                .accessibilityIdentifier("chat.event.kind")
-
-                TextField("事件标题", text: $title)
-                    .accessibilityIdentifier("chat.event.title")
-                DatePicker("事件日期", selection: $day, displayedComponents: .date)
-                    .accessibilityIdentifier("chat.event.date")
-
-                if imageCount > 0 {
-                    Label(AppLocalization.format("chat_event_photo_count", imageCount), systemImage: "photo.on.rectangle")
-                }
-                if let errorMessage {
-                    Text(errorMessage).foregroundStyle(EverlyTheme.destructive)
-                }
-                if submission != nil {
-                    EverlyProgressView()
-                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .everlySurface()
+                .padding(EverlyMetrics.pagePadding)
             }
+            .scrollDismissesKeyboard(.interactively)
             .disabled(submission != nil)
             .navigationTitle("添加聊天事件")
             .navigationBarTitleDisplayMode(.inline)
@@ -101,6 +107,16 @@ struct ChatEventComposerSheet: View {
             if phase == .background { submission?.cancel() }
         }
         .onDisappear { submission?.cancel() }
+    }
+
+    private func kindTitle(_ kind: ChatEvent.Kind) -> String {
+        switch kind {
+        case .birthday: AppLocalization.string("生日")
+        case .anniversary: AppLocalization.string("纪念日")
+        case .invitation: AppLocalization.string("邀约")
+        case .date: AppLocalization.string("约会")
+        case .trip: AppLocalization.string("旅行")
+        }
     }
 
     private func submit() {

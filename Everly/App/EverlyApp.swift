@@ -13,6 +13,10 @@ private struct AppRootView: View {
     @State private var viewModel: AppShellViewModel?
     @State private var startupError: String?
     @State private var adultGate = AdultGateViewModel(store: Self.adultConfirmationStore())
+    /// Cloud session owned at the root so the login gate and the app shell
+    /// observe the same lifecycle (login, restore, logout, token loss).
+    @StateObject private var accountSession = AccountSessionStore()
+    @State private var didAttemptSessionRestore = false
 
     private static func adultConfirmationStore() -> LocalAdultConfirmationStore {
         #if DEBUG
@@ -38,7 +42,22 @@ private struct AppRootView: View {
         #endif
     }
 
-    private var canEnterApp: Bool {
+    /// The login gate sits in front of the adult gate. UI-test fixtures skip
+    /// both unless explicitly requested with -ui-require-login.
+    private var bypassesLoginGate: Bool {
+        #if DEBUG
+        if usesUITestFixture && !ProcessInfo.processInfo.arguments.contains("-ui-require-login") {
+            return true
+        }
+        #endif
+        return false
+    }
+
+    private var isAuthenticatedForEntry: Bool {
+        bypassesLoginGate || accountSession.isAuthenticated
+    }
+
+    private var isAdultConfirmed: Bool {
         #if DEBUG
         if usesUITestFixture && !ProcessInfo.processInfo.arguments.contains("-ui-require-adult-gate") {
             return true
@@ -47,27 +66,47 @@ private struct AppRootView: View {
         return adultGate.isConfirmed
     }
 
+    private var canEnterApp: Bool {
+        isAuthenticatedForEntry && isAdultConfirmed
+    }
+
     var body: some View {
         Group {
             if !canEnterApp {
-                AdultGateView(viewModel: adultGate)
+                if !isAuthenticatedForEntry {
+                    if !didAttemptSessionRestore || accountSession.isRestoring {
+                        launchLoading
+                    } else {
+                        CloudLoginView(store: accountSession, onFinished: { })
+                    }
+                } else {
+                    AdultGateView(viewModel: adultGate)
+                }
             } else if let viewModel {
                 AppShellView(viewModel: viewModel)
             } else if startupError != nil {
                 startupFailure
             } else {
-                EverlyProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .everlyPageBackground()
+                launchLoading
             }
         }
         .tint(EverlyTheme.blue)
+        .task {
+            // Restore the stored session before the login gate decides what
+            // to show, so a valid refresh token never flashes the login page.
+            await accountSession.restoreIfNeeded()
+            didAttemptSessionRestore = true
+            adultGate.load()
+        }
         .task(id: canEnterApp) {
             if canEnterApp { startApplicationIfNeeded() }
-            else if !usesUITestFixture || ProcessInfo.processInfo.environment["EVERLY_UI_GATE_FIXTURE"] != nil {
-                adultGate.load()
-            }
         }
+    }
+
+    private var launchLoading: some View {
+        EverlyProgressView()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .everlyPageBackground()
     }
 
     private var startupFailure: some View {
@@ -95,7 +134,9 @@ private struct AppRootView: View {
     private func startApplicationIfNeeded() {
         guard canEnterApp, viewModel == nil, startupError == nil else { return }
         do {
-            let dependencies = try usesUITestFixture ? AppDependencies.uiTesting() : AppDependencies.live()
+            let dependencies = try usesUITestFixture
+                ? AppDependencies.uiTesting(accountSession: accountSession)
+                : AppDependencies.live(accountSession: accountSession)
             viewModel = AppShellViewModel(dependencies: dependencies)
         } catch {
             startupError = EverlyError.storageUnavailable.localizedDescription

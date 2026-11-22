@@ -149,7 +149,7 @@ struct CharacterEditorSheet: View {
             )
             .disabled(viewModel.isBusy)
             if suggestionTask != nil {
-                ProgressView("正在生成角色草稿…")
+                EverlyProgressView(AppLocalization.string("正在生成角色草稿…"))
                 EverlyButton(role: .quiet, action: { suggestionTask?.cancel(); viewModel.cancelSuggestion() }) {
                     Label("停止生成", systemImage: "stop.circle")
                 }

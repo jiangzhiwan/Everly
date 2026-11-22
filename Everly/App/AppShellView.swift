@@ -42,7 +42,10 @@ struct AppShellView: View {
                     // still accepts only horizontal translations, preserving
                     // the drawer's full-screen horizontal behavior.
                     .simultaneousGesture(
-                        drawerPresentationGesture(drawerWidth: drawerWidth),
+                        drawerPresentationGesture(
+                            drawerWidth: drawerWidth,
+                            containerWidth: proxy.size.width
+                        ),
                         including: .all
                     )
 
@@ -104,6 +107,11 @@ struct AppShellView: View {
                     },
                     loadFile: viewModel.documentFileURL,
                     loadImage: viewModel.chatImageData
+                )
+            case .cloudLogin:
+                CloudLoginView(
+                    store: viewModel.accountSession,
+                    onFinished: viewModel.cloudLoginDidFinish
                 )
             }
         }
@@ -263,17 +271,43 @@ struct AppShellView: View {
         }
     }
 
-    private func drawerPresentationGesture(drawerWidth: CGFloat) -> some Gesture {
+    private func drawerPresentationGesture(drawerWidth: CGFloat, containerWidth: CGFloat) -> some Gesture {
         // A small activation distance: with the default 20pt the drawer
         // progress jumps straight to several percent once a slow drag
         // activates, which reads as a skipped frame. Vertical drags stay
         // with the feature ScrollViews via the horizontal-distance guard.
         DragGesture(minimumDistance: 6, coordinateSpace: .global)
             .onChanged { value in
-                guard !viewModel.isPresentingSecondaryPage else { return }
                 let horizontalDistance = abs(value.translation.width)
                 let verticalDistance = abs(value.translation.height)
                 guard horizontalDistance > verticalDistance else { return }
+
+                // On a secondary page the same simultaneous delivery drives
+                // the edge-back gesture: swipes that start on scrollable
+                // page content (for example the chat timeline) still navigate
+                // back, while vertical drags keep scrolling the page. The
+                // leading-edge capture layer only covers the outermost strip,
+                // so the two channels never handle the same touch twice.
+                if viewModel.isPresentingSecondaryPage,
+                   !viewModel.isSidebarPresented {
+                    guard AppShellGesturePolicy.canBeginBackGesture(
+                        startX: value.startLocation.x,
+                        translation: value.translation.width
+                    ) else { return }
+                    if leadingEdgeGestureMode == nil {
+                        leadingEdgeGestureMode = .back
+                    }
+                    if backGestureTarget == nil {
+                        backGestureTarget = currentBackGestureTarget
+                    }
+                    secondaryBackProgress = min(
+                        1,
+                        max(0, value.translation.width / max(1, containerWidth))
+                    )
+                    return
+                }
+
+                guard !viewModel.isPresentingSecondaryPage else { return }
 
                 if !isTrackingDrawerDrag || isSettlingDrawer {
                     drawerInteractionID &+= 1
@@ -289,6 +323,25 @@ struct AppShellView: View {
                 )
             }
             .onEnded { value in
+                if leadingEdgeGestureMode == .back,
+                   viewModel.isPresentingSecondaryPage {
+                    defer { clearLeadingEdgeGestureAfterHandoff() }
+                    guard AppShellGesturePolicy.shouldNavigateBack(
+                          translation: value.translation.width,
+                          predictedEndTranslation: value.predictedEndTranslation.width,
+                          containerWidth: containerWidth
+                    ),
+                    AppShellGesturePolicy.canBeginBackGesture(
+                          startX: value.startLocation.x,
+                          translation: value.translation.width
+                    ) else {
+                        settleCancelledBackGesture()
+                        return
+                    }
+                    settleCompletedBackGesture()
+                    return
+                }
+
                 guard isTrackingDrawerDrag else { return }
                 let shouldOpen = AppShellGesturePolicy.shouldPresentDrawer(
                     startProgress: dragStartProgress,

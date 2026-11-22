@@ -30,16 +30,20 @@ struct CharacterSocialSheet: View {
 
             if !viewModel.candidates.isEmpty {
                 SettingsSection(title: "安排认识") {
-                    Picker("选择另一位角色", selection: $selectedPeer) {
-                        Text("请选择").tag(nil as String?)
-                        ForEach(viewModel.candidates) { candidate in
-                            Text(candidate.name).tag(Optional(candidate.id))
-                        }
+                    EverlyDropdown(selection: $selectedPeer, options: [nil] + viewModel.candidates.map { Optional($0.id) }) { peerID in
+                        guard let peerID,
+                              let candidate = viewModel.candidates.first(where: { $0.id == peerID })
+                        else { return AppLocalization.string("请选择") }
+                        return candidate.name
                     }
                     .accessibilityIdentifier("character.social.peer")
-                    Picker("角色间关系", selection: $selectedKind) {
-                        ForEach(CharacterSocialBond.Kind.allCases, id: \.self) { kind in
-                            Text(kind.title).tag(kind)
+                    EverlyDropdown(selection: $selectedKind, options: CharacterSocialBond.Kind.allCases) { kind in
+                        switch kind {
+                        case .friend: AppLocalization.string("社交关系·朋友")
+                        case .colleague: AppLocalization.string("社交关系·同事")
+                        case .family: AppLocalization.string("社交关系·家人")
+                        case .rival: AppLocalization.string("社交关系·竞争对手")
+                        case .collaborator: AppLocalization.string("社交关系·合作伙伴")
                         }
                     }
                     .accessibilityIdentifier("character.social.kind")
@@ -67,13 +71,19 @@ struct CharacterSocialSheet: View {
                         ForEach(entry.events) { event in
                             eventRow(event)
                         }
-                        Menu("记录社交活动") {
-                            ForEach(CharacterSocialEvent.Kind.activities, id: \.self) { kind in
-                                Button(LocalizedStringKey(kind.titleKey)) {
+                        EverlyActionMenu(
+                            labelIcon: "plus.bubble",
+                            label: "记录社交活动",
+                            accessibilityLabel: "记录社交活动",
+                            actions: CharacterSocialEvent.Kind.activities.map { kind in
+                                EverlyActionMenu.Action(
+                                    id: kind.titleKey,
+                                    title: AppLocalization.string(kind.titleKey)
+                                ) {
                                     viewModel.recordActivity(kind, bond: entry.bond, characterID: characterID)
                                 }
                             }
-                        }
+                        )
                         .accessibilityIdentifier("character.social.record")
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

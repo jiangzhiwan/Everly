@@ -129,12 +129,12 @@ struct ChatMessageFileCard: View {
             EverlyProgressView()
                 .accessibilityHidden(true)
         case .ocr(let completedPages, let windowSize):
-            ProgressView(value: Double(completedPages), total: Double(windowSize)) {
-                Text(AppLocalization.format("本轮 OCR 已处理 %lld/%lld 页", completedPages, windowSize))
-                    .font(.caption2)
-                    .foregroundStyle(attachment.isCurrentUser ? Color.white.opacity(0.85) : EverlyTheme.textSecondary)
-            }
-            .tint(attachment.isCurrentUser ? Color.white : EverlyTheme.blue)
+            EverlyProgressBar(
+                value: Double(completedPages),
+                total: Double(windowSize),
+                label: AppLocalization.format("本轮 OCR 已处理 %lld/%lld 页", completedPages, windowSize),
+                tint: attachment.isCurrentUser ? Color.white : EverlyTheme.blue
+            )
             .accessibilityIdentifier("chat.fileCard.ocrProgress.\(attachment.id)")
         }
     }

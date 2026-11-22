@@ -15,19 +15,21 @@ struct BackupExportView: View {
                     .font(.footnote)
                     .foregroundStyle(EverlyTheme.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                SecureField("输入备份密码", text: $password)
+                EverlyTextField(placeholder: AppLocalization.string("输入备份密码"), text: $password, isSecure: true)
                     .textContentType(.newPassword)
                     .accessibilityIdentifier("backup.password")
                 SettingsDivider()
-                SecureField("再次输入备份密码", text: $confirmation)
+                EverlyTextField(placeholder: AppLocalization.string("再次输入备份密码"), text: $confirmation, isSecure: true)
                     .textContentType(.newPassword)
                     .accessibilityIdentifier("backup.confirmPassword")
             }
             .disabled(viewModel.isExporting)
             if viewModel.isExporting {
                 progress
-                Button("取消", action: viewModel.cancel)
-                    .accessibilityIdentifier("backup.cancel")
+                EverlyButton(role: .quiet, action: viewModel.cancel) {
+                    Text("取消")
+                }
+                .accessibilityIdentifier("backup.cancel")
             } else {
                 EverlyButton(role: .prominent, action: begin) {
                     Label("导出加密备份", systemImage: "square.and.arrow.up")
@@ -74,11 +76,11 @@ struct BackupExportView: View {
     private var progress: some View {
         switch viewModel.progress {
         case .checkingMedia(let done, let total) where total > 0:
-            ProgressView(value: Double(done), total: Double(total)) { Text("正在检查媒体…") }
+            EverlyProgressBar(value: Double(done), total: Double(total), label: AppLocalization.string("正在检查媒体…"))
         case .encrypting(let done, let total) where total > 0:
-            ProgressView(value: Double(done), total: Double(total)) { Text("正在加密备份…") }
+            EverlyProgressBar(value: Double(done), total: Double(total), label: AppLocalization.string("正在加密备份…"))
         default:
-            ProgressView("正在加密备份…")
+            EverlyProgressView(AppLocalization.string("正在加密备份…"))
         }
     }
 }

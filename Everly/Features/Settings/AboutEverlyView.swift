@@ -37,8 +37,11 @@ struct AboutEverlyView: View {
                 Button("记录问题") { showCategories = true }
                     .accessibilityIdentifier("issues.record")
                 ForEach(issues.entries) { entry in
-                    LabeledContent(entry.category.title, value: entry.date.formatted(date: .abbreviated, time: .shortened))
-                        .accessibilityIdentifier("issues.entry.\(entry.category.rawValue)")
+                    EverlyLabeledRow(
+                        title: entry.category.title,
+                        value: entry.date.formatted(date: .abbreviated, time: .shortened)
+                    )
+                    .accessibilityIdentifier("issues.entry.\(entry.category.rawValue)")
                 }
                 if !issues.entries.isEmpty {
                     Button("清除问题记录", role: .destructive) { confirmClear = true }

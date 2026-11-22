@@ -88,13 +88,11 @@ struct NotificationSettingsView: View {
     private func hourPicker(_ title: String, id: String, selection: Binding<Int>) -> some View {
         HStack {
             Text(LocalizedStringKey(title))
-            Spacer()
-            Picker(LocalizedStringKey(title), selection: selection) {
-                ForEach(AutomationPreferences.DailyWindow.hours, id: \.self) { hour in
-                    Text(String(format: "%02d:00", hour)).tag(hour)
-                }
+                .foregroundStyle(EverlyTheme.textPrimary)
+            Spacer(minLength: 8)
+            EverlyDropdown(selection: selection, options: Array(AutomationPreferences.DailyWindow.hours)) { hour in
+                String(format: "%02d:00", hour)
             }
-            .labelsHidden()
             .accessibilityLabel(Text(LocalizedStringKey(title)))
             .accessibilityIdentifier(id)
         }
@@ -107,15 +105,11 @@ struct NotificationSettingsView: View {
     ) -> some View {
         HStack {
             Text(LocalizedStringKey(title))
-            Spacer()
-            Picker(LocalizedStringKey(title), selection: selection) {
-                ForEach(limits, id: \.self) { limit in
-                    Text(limit, format: .number).tag(limit)
-                }
-            }
-            .labelsHidden()
-            .accessibilityLabel(Text(LocalizedStringKey(title)))
-            .accessibilityIdentifier(id)
+                .foregroundStyle(EverlyTheme.textPrimary)
+            Spacer(minLength: 8)
+            EverlyDropdown(selection: selection, options: Array(limits), optionTitle: { $0.formatted(.number) })
+                .accessibilityLabel(Text(LocalizedStringKey(title)))
+                .accessibilityIdentifier(id)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 4)

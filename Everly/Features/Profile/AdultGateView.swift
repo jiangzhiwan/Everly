@@ -15,14 +15,14 @@ struct AdultGateView: View {
                 Text("久伴仅面向已满 18 岁的用户。出生日期只用于本机判断，不会保存或上传。")
                     .foregroundStyle(EverlyTheme.textSecondary)
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("出生日期")
-                        .font(.subheadline.weight(.medium))
-                    DatePicker("出生日期", selection: $viewModel.birthDate, in: ...viewModel.latestBirthDate, displayedComponents: .date)
-                        .datePickerStyle(.wheel)
-                        .labelsHidden()
-                        .accessibilityIdentifier("adultGate.birthDate")
-                        .privacySensitive()
-                    Toggle("我声明自己已满 18 岁", isOn: $viewModel.declarationAccepted)
+                    EverlyDateField(
+                        AppLocalization.string("出生日期"),
+                        selection: $viewModel.birthDate,
+                        in: Date.distantPast...viewModel.latestBirthDate
+                    )
+                    .accessibilityIdentifier("adultGate.birthDate")
+                    .privacySensitive()
+                    EverlyToggle(AppLocalization.string("我声明自己已满 18 岁"), isOn: $viewModel.declarationAccepted)
                         .accessibilityIdentifier("adultGate.declaration")
                 }
                 .padding(16)

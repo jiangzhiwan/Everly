@@ -18,37 +18,55 @@ struct ChatExcerptSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                if draft.destinations.isEmpty {
-                    Text("没有可转发的群聊。")
-                } else {
-                    Section {
-                        Picker("选择群聊", selection: $destination) {
-                            Text("选择群聊").tag(nil as ChatExcerptDraft.Destination?)
-                            ForEach(draft.destinations) { group in
-                                Text(group.title).tag(Optional(group))
+            ScrollView {
+                VStack(alignment: .leading, spacing: EverlyMetrics.sectionSpacing) {
+                    if draft.destinations.isEmpty {
+                        Text("没有可转发的群聊。")
+                            .foregroundStyle(EverlyTheme.textSecondary)
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .everlySurface()
+                    } else {
+                        VStack(alignment: .leading, spacing: 12) {
+                            EverlyDropdown(selection: $destination, options: [nil] + draft.destinations.map(Optional.some)) {
+                                $0?.title ?? AppLocalization.string("选择群聊")
                             }
+                            .accessibilityIdentifier("chat.excerpt.destination")
+                            if let destination {
+                                Text(destination.members.map(\.name).formatted(.list(type: .and)))
+                                    .font(.footnote)
+                                    .foregroundStyle(EverlyTheme.textSecondary)
+                                    .accessibilityIdentifier("chat.excerpt.recipients")
+                            }
+                            Text("摘录会成为群聊消息。删除原消息后，群聊中的摘录仍会保留。")
+                                .font(.footnote)
+                                .foregroundStyle(EverlyTheme.textSecondary)
                         }
-                        .accessibilityIdentifier("chat.excerpt.destination")
-                        if let destination {
-                            Text(destination.members.map(\.name).formatted(.list(type: .and)))
-                                .accessibilityIdentifier("chat.excerpt.recipients")
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .everlySurface()
+
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(String(format: AppLocalization.string("转发自 %@"), draft.author))
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(EverlyTheme.textPrimary)
+                            EverlyTextEditor(placeholder: "", text: $excerpt, minHeight: 90)
+                                .accessibilityLabel("摘录正文")
+                                .accessibilityIdentifier("chat.excerpt.text")
+                            Text(String(format: AppLocalization.string("保留原消息中的一段连续文字，最多 %lld 字。"),
+                                        Int64(ChatExcerptDraft.maximumCharacters)))
+                                .font(.footnote)
+                                .foregroundStyle(EverlyTheme.textSecondary)
                         }
-                    } footer: {
-                        Text("摘录会成为群聊消息。删除原消息后，群聊中的摘录仍会保留。")
-                    }
-                    Section {
-                        Text(String(format: AppLocalization.string("转发自 %@"), draft.author))
-                        TextEditor(text: $excerpt)
-                            .frame(minHeight: 90)
-                            .accessibilityLabel("摘录正文")
-                            .accessibilityIdentifier("chat.excerpt.text")
-                    } footer: {
-                        Text(String(format: AppLocalization.string("保留原消息中的一段连续文字，最多 %lld 字。"),
-                                    Int64(ChatExcerptDraft.maximumCharacters)))
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .everlySurface()
                     }
                 }
+                .padding(EverlyMetrics.pagePadding)
+                .padding(.bottom, EverlyMetrics.scrollBottomPadding)
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("转发文字摘录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

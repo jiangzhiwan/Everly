@@ -9,7 +9,6 @@ struct VisibleContentSearchSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    @FocusState private var queryFocused: Bool
     @State private var text = ""
     @State private var category: VisibleContentKind?
     @State private var field: VisibleSearchField = .all
@@ -28,36 +27,14 @@ struct VisibleContentSearchSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    TextField("输入搜索词", text: $text)
-                        .focused($queryFocused)
-                        .submitLabel(.search)
-                        .onSubmit(startSearch)
-                        .accessibilityIdentifier("visibleSearch.query")
-                    Picker("内容类型", selection: $category) {
-                        Text("全部").tag(nil as VisibleContentKind?)
-                        ForEach(VisibleContentKind.allCases, id: \.self) {
-                            Text($0.label).tag(Optional($0))
-                        }
-                    }
-                    Picker("搜索字段", selection: $field) {
-                        ForEach(VisibleSearchField.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }
-                    Picker("搜索方式", selection: $mode) {
-                        Text("关键词").tag(VisibleSearchMode.keyword)
-                        Text("语义搜索").tag(VisibleSearchMode.semantic)
-                    }
-                    Toggle("按日期筛选", isOn: $filterDay)
-                    if filterDay { DatePicker("日期", selection: $day, displayedComponents: .date) }
-                    Button(action: startSearch) {
-                        Label("搜索", systemImage: "magnifyingglass")
-                    }
-                    .accessibilityIdentifier("visibleSearch.submit")
+            ScrollView {
+                VStack(alignment: .leading, spacing: EverlyMetrics.sectionSpacing) {
+                    criteriaCard
+                    resultCard
                 }
-                resultSection
+                .padding(EverlyMetrics.pagePadding)
+                .padding(.bottom, EverlyMetrics.scrollBottomPadding)
             }
-            .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
             .everlyPageBackground()
             .navigationTitle("搜索聊天内容")
@@ -93,31 +70,82 @@ struct VisibleContentSearchSheet: View {
         }
     }
 
+    private var criteriaCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            EverlyTextField(
+                placeholder: AppLocalization.string("输入搜索词"),
+                text: $text,
+                submitLabel: .search,
+                onSubmit: startSearch
+            )
+            .accessibilityIdentifier("visibleSearch.query")
+            EverlyDropdown(selection: $category, options: [nil] + VisibleContentKind.allCases.map(Optional.some)) {
+                $0?.label ?? AppLocalization.string("全部")
+            }
+            .accessibilityIdentifier("visibleSearch.kind")
+            EverlyDropdown(selection: $field, options: VisibleSearchField.allCases) { $0.label }
+                .accessibilityIdentifier("visibleSearch.field")
+            EverlyDropdown(selection: $mode, options: VisibleSearchMode.allCases) { mode in
+                mode == .semantic
+                    ? AppLocalization.string("语义搜索")
+                    : AppLocalization.string("关键词")
+            }
+            .accessibilityIdentifier("visibleSearch.mode")
+            EverlyToggle(AppLocalization.string("按日期筛选"), isOn: $filterDay)
+            if filterDay {
+                EverlyDateField(AppLocalization.string("日期"), selection: $day)
+            }
+            EverlyButton(action: startSearch) {
+                Label(AppLocalization.string("搜索"), systemImage: "magnifyingglass")
+            }
+            .accessibilityIdentifier("visibleSearch.submit")
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .everlySurface()
+    }
+
     @ViewBuilder
-    private var resultSection: some View {
-        Section {
-            switch viewModel.state {
-            case .idle:
-                EmptyView()
-            case .loading:
-                ProgressView()
-            case .failed:
+    private var resultCard: some View {
+        switch viewModel.state {
+        case .idle:
+            EmptyView()
+        case .loading:
+            HStack {
+                Spacer()
+                EverlyProgressView()
+                Spacer()
+            }
+            .padding(.vertical, 24)
+        case .failed:
+            VStack(alignment: .leading, spacing: 12) {
                 Text("搜索失败，请重试。")
-                Button("重试") {
+                    .foregroundStyle(EverlyTheme.textSecondary)
+                EverlyButton(role: .quiet) {
                     guard let request else { return }
                     self.request = Request(query: request.query, cursor: request.cursor)
+                } label: {
+                    Label(AppLocalization.string("重试"), systemImage: "arrow.clockwise")
                 }
-            case .loaded(let page):
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .everlySurface()
+        case .loaded(let page):
+            VStack(alignment: .leading, spacing: 4) {
                 ForEach(page.items) { item in
-                    Button { select(item.id) } label: {
+                    EverlyPressable(action: { select(item.id) }) {
                         VisibleSearchResultRow(item: item)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 8)
                     }
-                    .buttonStyle(.plain)
                     .accessibilityIdentifier(item.id.accessibilityIdentifier)
                 }
                 if page.items.isEmpty {
                     Text(page.next.hasMore ? "这批记录中没有结果" : "没有更多搜索结果")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(EverlyTheme.textSecondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
                 }
                 if page.keywordFallback != .none {
                     let notice: LocalizedStringKey = page.keywordFallback == .partial
@@ -125,26 +153,37 @@ struct VisibleContentSearchSheet: View {
                         : "当前内容无法进行语义搜索，已改用关键词。"
                     Text(notice)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(EverlyTheme.textSecondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
                 }
                 if page.next.hasMore {
-                    Button("继续搜索较早记录") {
+                    EverlyButton(role: .quiet) {
                         guard let request else { return }
                         self.request = Request(query: request.query, cursor: page.next)
+                    } label: {
+                        Text("继续搜索较早记录")
                     }
                     .accessibilityIdentifier("visibleSearch.more")
                 }
                 if let request, request.cursor != .start {
-                    Button("返回第一批结果") {
+                    EverlyButton(role: .quiet) {
                         self.request = Request(query: request.query, cursor: .start)
+                    } label: {
+                        Text("返回第一批结果")
                     }
                 }
             }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .everlySurface()
         }
     }
 
     private func startSearch() {
-        queryFocused = false
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil
+        )
         let interval = filterDay ? Calendar.autoupdatingCurrent.dateInterval(of: .day, for: day) : nil
         let query = VisibleSearchQuery(text: text, mode: mode, kind: category, field: field, day: interval)
         request = Request(query: query, cursor: .start)

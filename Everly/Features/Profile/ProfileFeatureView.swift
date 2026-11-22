@@ -49,6 +49,7 @@ struct ProfileFeatureView: View {
             ScrollView {
                 VStack(spacing: EverlyMetrics.sectionSpacing) {
                     profileHeader
+                    cloudAccountCard
                     if viewModel.selectedSection == .profile { profileStats }
                     settingsGroup(title: "陪伴与服务", items: serviceItems)
                     settingsGroup(title: "久伴与数据", items: dataItems)
@@ -72,11 +73,13 @@ struct ProfileFeatureView: View {
             localIssuesViewModel: viewModel.localIssuesFeature,
             backupExportViewModel: viewModel.backupExportFeature,
             backupRestoreViewModel: viewModel.backupRestoreFeature,
+            accountSession: viewModel.accountSession,
             beforeRestore: viewModel.prepareForBackupRestore,
             onRestored: viewModel.backupDidRestore,
             onClearLocalData: viewModel.clearLocalData,
             onDeleteModelConfigurations: viewModel.deleteAllModelConfigurations,
             onProfileSaved: viewModel.profileDidChange,
+            onCloudLoggedOut: { viewModel.openCloudAccount() },
             onBack: viewModel.popProfileRoute
         )
     }
@@ -129,9 +132,13 @@ struct ProfileFeatureView: View {
     private var profileStats: some View {
         HStack(spacing: 0) {
             ProfileStat(value: "\(viewModel.people.count)", label: "关系", icon: "person.2.fill", tint: EverlyTheme.blue)
-            Divider().frame(height: 44)
+            Rectangle()
+                .fill(EverlyTheme.ink.opacity(0.12))
+                .frame(width: 0.8, height: 44)
             ProfileStat(value: "\(viewModel.moments.count)", label: "动态", icon: "text.bubble.fill", tint: EverlyTheme.rose)
-            Divider().frame(height: 44)
+            Rectangle()
+                .fill(EverlyTheme.ink.opacity(0.12))
+                .frame(width: 0.8, height: 44)
             ProfileStat(value: "\(viewModel.savedMomentCount)", label: "珍藏", icon: "bookmark", tint: EverlyTheme.amber)
         }
         .padding(.vertical, 12)
@@ -173,12 +180,58 @@ struct ProfileFeatureView: View {
                     .accessibilityIdentifier("profile.\(item.route.rawValue)")
 
                     if index < items.count - 1 {
-                        Divider().padding(.leading, 58)
+                        EverlyDivider(inset: 58)
                     }
                 }
             }
             .everlySurface()
         }
+    }
+
+    /// Cloud account entry: login prompt when signed out, tier + credits when
+    /// signed in.
+    private var cloudAccountCard: some View {
+        Button(action: viewModel.openCloudAccount) {
+            HStack(spacing: 12) {
+                Image(systemName: viewModel.accountSession.isAuthenticated ? "crown.fill" : "person.crop.circle.badge.plus")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(EverlyTheme.violet)
+                    .frame(width: 40, height: 40)
+                    .background(EverlyTheme.violet.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(viewModel.accountSession.isAuthenticated
+                         ? AppLocalization.string("云端账户")
+                         : AppLocalization.string("登录云端账户"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(EverlyTheme.textPrimary)
+                    Text(cloudAccountDetail)
+                        .font(.caption)
+                        .foregroundStyle(EverlyTheme.textSecondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EverlyTheme.textSecondary)
+            }
+            .padding(14)
+            .background(EverlyTheme.surfaceStrong, in: RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous)
+                    .stroke(EverlyTheme.violet.opacity(0.16), lineWidth: 0.8)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("profile.cloudAccount")
+    }
+
+    private var cloudAccountDetail: String {
+        guard viewModel.accountSession.isAuthenticated else {
+            return AppLocalization.string("同步资料、使用平台 AI 与订阅")
+        }
+        let tier = viewModel.accountSession.effectiveTier.displayName
+        let credits = viewModel.accountSession.availableCredits
+        return "\(tier) · \(AppLocalization.format("%d 积分", credits))"
     }
 
     private var serviceItems: [ProfileSettingItem] {

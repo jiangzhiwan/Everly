@@ -158,7 +158,7 @@ struct RelationshipsFeatureView: View {
                 LazyVStack(spacing: 12) {
                     switch viewModel.relationshipsFeature.loadState {
                     case .idle, .loading:
-                        ProgressView().padding(.top, 48)
+                        EverlyProgressView().padding(.top, 48)
                     case .failed(let error):
                         Text(error).foregroundStyle(EverlyTheme.textSecondary)
                         EverlyButton(role: .quiet, action: viewModel.reload) {

@@ -24,7 +24,7 @@ struct MomentsFeatureView: View {
                 LazyVStack(spacing: 12) {
                     let moments = viewModel.momentsFeature.timeline(authorID: authorID, kind: kind)
                     if viewModel.momentsFeature.loadState == .loading || viewModel.momentsFeature.loadState == .idle {
-                        ProgressView()
+                        EverlyProgressView()
                             .padding(.top, 64)
                     } else if case .failed(let error) = viewModel.momentsFeature.loadState {
                         Text(error).foregroundStyle(EverlyTheme.textSecondary)
@@ -191,7 +191,7 @@ private struct MomentCard: View {
                 }
             }
 
-            Divider()
+            EverlyDivider()
             actionBar
 
             if showsComments {

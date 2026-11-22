@@ -41,6 +41,8 @@ final class AppShellViewModel {
     let localIssuesFeature: LocalIssuesViewModel
     let characterManagementFeature: CharacterManagementViewModel
     let characterSocialFeature: CharacterSocialViewModel
+    /// Cloud account (login, credits, subscription, billing gateway).
+    let accountSession: AccountSessionStore
 
     // Repositories keep a context, while the composition root owns its container.
     // Retaining the root keeps the SwiftData stack alive for the app lifetime.
@@ -149,6 +151,7 @@ final class AppShellViewModel {
             characters: dependencies.characterRepository, activity: dependencies.characterActivityRepository,
             groups: dependencies.socialGroupRepository
         )
+        accountSession = dependencies.accountSession
         automationSettingsFeature.onChange = { [weak self] in self?.cancelAutomaticWork() }
         messagesFeature.onInteractiveWorkStart = { [weak self] in self?.cancelAutomaticWork() }
         characterManagementFeature.onInteractiveWorkStart = { [weak self] in self?.cancelAutomaticWork() }
@@ -190,6 +193,7 @@ final class AppShellViewModel {
         guard !didLoad else { return }
         didLoad = true
         reload()
+        Task { await accountSession.restoreIfNeeded() }
     }
 
     func reload() {
@@ -352,6 +356,23 @@ final class AppShellViewModel {
         characterPath.removeAll()
         activeSheet = nil
         select(.characters)
+    }
+
+    // MARK: - Cloud account
+
+    /// Presents the login sheet when signed out, or the account page when
+    /// signed in. Called from the profile header and the sidebar footer.
+    func openCloudAccount() {
+        if accountSession.isAuthenticated {
+            openPersonalArea(.profile, route: .cloudAccount)
+        } else {
+            activeSheet = .cloudLogin
+        }
+    }
+
+    /// Dismisses the login sheet after a successful login and syncs state.
+    func cloudLoginDidFinish() {
+        activeSheet = nil
     }
 
     func presentSidebar() {

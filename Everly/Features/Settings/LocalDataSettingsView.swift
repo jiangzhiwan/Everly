@@ -99,15 +99,15 @@ struct LocalDataSettingsView: View {
 
     private var resourceSection: some View {
         SettingsSection(title: "模型用量", detail: "按 UTC 日统计") {
-            LabeledContent("聊天请求", value: viewModel.tally(.chatRequest))
+            EverlyLabeledRow(title: "聊天请求", value: viewModel.tally(.chatRequest))
                 .accessibilityIdentifier("localData.chatRequests")
-            LabeledContent("生成图片", value: viewModel.tally(.imageGeneration, media: true))
-            LabeledContent("转写音频", value: viewModel.tally(.speechRecognition, media: true))
-            LabeledContent("合成音频", value: viewModel.tally(.speechSynthesis, media: true))
-            LabeledContent("启动自动任务", value: viewModel.tally(.automaticTask))
-            LabeledContent("已报告的输入 Token", value: viewModel.tokenTally(input: true))
+            EverlyLabeledRow(title: "生成图片", value: viewModel.tally(.imageGeneration, media: true))
+            EverlyLabeledRow(title: "转写音频", value: viewModel.tally(.speechRecognition, media: true))
+            EverlyLabeledRow(title: "合成音频", value: viewModel.tally(.speechSynthesis, media: true))
+            EverlyLabeledRow(title: "启动自动任务", value: viewModel.tally(.automaticTask))
+            EverlyLabeledRow(title: "已报告的输入 Token", value: viewModel.tokenTally(input: true))
                 .accessibilityIdentifier("localData.inputTokens")
-            LabeledContent("已报告的输出 Token", value: viewModel.tokenTally(input: false))
+            EverlyLabeledRow(title: "已报告的输出 Token", value: viewModel.tokenTally(input: false))
             Text("Token 数取自供应商响应。未报告时显示短横线。")
                 .font(.footnote)
                 .foregroundStyle(EverlyTheme.textSecondary)

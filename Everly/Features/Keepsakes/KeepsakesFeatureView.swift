@@ -79,13 +79,12 @@ struct KeepsakesFeatureView: View {
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Picker("珍藏", selection: $mode) {
-                ForEach(DisplayMode.allCases, id: \.self) {
-                    Text($0.title).tag($0)
-                }
-            }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("keepsakes.mode")
+            EverlySegmentedControl(
+                selection: $mode,
+                items: DisplayMode.allCases,
+                title: { $0.title },
+                accessibilityIdentifier: "keepsakes.mode"
+            )
             EverlyDropdown(selection: $category, options: [nil] + KeepsakesTimelineItem.Category.allCases.map(Optional.some)) {
                 $0?.title ?? AppLocalization.string("全部类型")
             }
