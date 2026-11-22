@@ -1,0 +1,2 @@
+[functions.uid-login]
+verify_jwt = false

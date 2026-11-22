@@ -16,6 +16,7 @@ final class AccountSessionStore: ObservableObject {
     @Published private(set) var cloudProfile: SupabaseProfile?
     @Published var lastMessage: String?
     @Published private(set) var avatarURL: String?
+    @Published private(set) var userUID: Int?
 
     var userEmail: String? { session?.user.email }
 
@@ -32,6 +33,7 @@ final class AccountSessionStore: ObservableObject {
     private let authService: any SupabaseAuthServicing
     private let profileService: any SupabaseProfileServicing
     private let accountService: any SupabaseAccountServicing
+    private let credentials: CloudCredentialStore
     private let cloudChat: EverlyCloudChatService
 
     // MARK: - Session operation isolation
@@ -48,12 +50,14 @@ final class AccountSessionStore: ObservableObject {
         authService: any SupabaseAuthServicing = SupabaseAuthService(),
         profileService: any SupabaseProfileServicing = SupabaseProfileService(),
         accountService: any SupabaseAccountServicing = SupabaseAccountService(),
-        cloudChat: EverlyCloudChatService = EverlyCloudChatService()
+        cloudChat: EverlyCloudChatService = EverlyCloudChatService(),
+        credentials: CloudCredentialStore = CloudCredentialStore()
     ) {
         self.authService = authService
         self.profileService = profileService
         self.accountService = accountService
         self.cloudChat = cloudChat
+        self.credentials = credentials
     }
 
     // MARK: - Restore
@@ -61,7 +65,7 @@ final class AccountSessionStore: ObservableObject {
     /// Restores the session from the stored refresh token at launch.
     func restoreIfNeeded() async {
         guard !isAuthenticated, !isRestoring else { return }
-        guard let refreshToken = CloudCredentialStore.loadRefreshToken() else { return }
+        guard let refreshToken = credentials.loadRefreshToken() else { return }
 
         let generation = beginSessionOperation()
         isRestoring = true
@@ -76,18 +80,24 @@ final class AccountSessionStore: ObservableObject {
         } catch {
             guard sessionGeneration == generation else { return }
             if case SupabaseError.authenticationRequired = error {
-                CloudCredentialStore.clear()
+                credentials.clear()
             }
         }
     }
 
     // MARK: - Login / register / reset
 
-    func login(email: String, password: String) async {
+    func login(_ identifier: PasswordLoginIdentifier, password: String) async {
         guard let generation = beginAuthOperation() else { return }
         defer { endBusyOperation(generation) }
         do {
-            let session = try await authService.login(email: email, password: password)
+            let session: SupabaseAuthSession
+            switch identifier {
+            case .email(let email):
+                session = try await authService.login(email: email, password: password)
+            case .uid(let uid):
+                session = try await authService.login(uid: uid, password: password)
+            }
             guard sessionGeneration == generation else { return }
             adopt(session: session)
             lastMessage = AppLocalization.string("登录成功。")
@@ -270,8 +280,12 @@ final class AccountSessionStore: ObservableObject {
             return
         }
         guard sessionGeneration == generation else { return }
+        async let uid: Int? = try? accountService.userUID(accessToken: token)
         async let state: Void = fetchAccountState(token: token, generation: generation, revision: accountRevision)
         async let profile: Void = fetchProfile(userID: userID, token: token, generation: generation, revision: profileRevision)
+        let uidValue = await uid
+        guard sessionGeneration == generation else { return }
+        if let uidValue { userUID = uidValue }
         _ = await (state, profile)
     }
 
@@ -475,9 +489,9 @@ final class AccountSessionStore: ObservableObject {
 
     private func persistRefreshToken(_ token: String) {
         do {
-            try CloudCredentialStore.save(refreshToken: token)
+            try credentials.save(refreshToken: token)
         } catch {
-            CloudCredentialStore.clear()
+            credentials.clear()
         }
     }
 
@@ -490,12 +504,13 @@ final class AccountSessionStore: ObservableObject {
     }
 
     private func clearSession() {
-        CloudCredentialStore.clear()
+        credentials.clear()
         session = nil
         isAuthenticated = false
         accountState = nil
         cloudProfile = nil
         avatarURL = nil
+        userUID = nil
     }
 
     private func beginAuthOperation() -> Int? {

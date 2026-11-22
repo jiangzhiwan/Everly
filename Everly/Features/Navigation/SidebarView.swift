@@ -1,3 +1,4 @@
+import EverlyKit
 import SwiftUI
 
 /// Re-renders once a minute so sidebar conversation timestamps move the same
@@ -12,14 +13,14 @@ private struct SidebarMinuteRefreshing<Content: View>: View {
     }
 }
 
-/// EverlyAI's intentionally loose navigation composition. Every text block is
-/// tilted around its leading edge and the top-level destinations step farther
-/// right as they descend, matching the original hand-composed drawer.
+/// The top-level destinations step to the right as they descend.
 struct SidebarView: View {
     let selectedSection: RootSection
     let currentUser: PersonSummary
     let currentUserAvatarData: Data?
+    let currentUserUID: Int?
     let conversations: [ConversationSummary]
+    let headerInset: CGFloat
     let selectSection: (RootSection) -> Void
     let openProfile: () -> Void
     let openSettings: () -> Void
@@ -27,35 +28,41 @@ struct SidebarView: View {
     let openConversation: (String) -> Void
     let newConversation: () -> Void
     let close: () -> Void
-    /// Inert while a root drawer drag is settling so a drag cannot be delivered
-    /// as a tap to the sidebar control under the touch.
-    var suppressTouches: Bool = false
-
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            content
-                .disabled(suppressTouches)
+        GeometryReader { proxy in
+            ScrollView(showsIndicators: false) {
+                content(width: proxy.size.width)
+            }
+            .accessibilityIdentifier("navigation.sidebar")
         }
     }
 
-    private var content: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            profileHeader
-                .padding(.bottom, 34)
-            backToChatButton
-                .padding(.bottom, 24)
+    private func content(width: CGFloat) -> some View {
+        let firstRowInset = min(32, width * 0.12)
+        let rowStep = min(24, width * 0.088)
 
-            VStack(alignment: .leading, spacing: 20) {
+        return VStack(alignment: .leading, spacing: 0) {
+            profileHeader
+                .padding(.bottom, 8)
+            EverlyStitchedRule(ornament: true)
+                .opacity(0.68)
+                .padding(.trailing, 20)
+                .padding(.bottom, 13)
+            backToChatButton
+                .padding(.leading, 10)
+                .padding(.bottom, 36)
+
+            VStack(alignment: .leading, spacing: 24) {
                 ForEach(Array(navigationSections.enumerated()), id: \.element) { index, section in
                     navigationButton(section)
-                        .padding(.leading, CGFloat(index) * 22)
+                        .padding(.leading, firstRowInset + CGFloat(index) * rowStep)
                 }
             }
 
             historyHeader
                 .padding(.top, 34)
                 .padding(.bottom, 8)
-                .padding(.leading, 58)
+                .padding(.leading, 26)
 
             LazyVStack(spacing: 5) {
                 ForEach(conversations) { conversation in
@@ -68,14 +75,10 @@ struct SidebarView: View {
             auxiliaryButton("设置", icon: "gearshape", id: "navigation.settings", action: openSettings)
             auxiliaryButton("帮助与反馈", icon: "questionmark.circle", id: "navigation.help", action: openHelp)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 18)
-        .padding(.bottom, 36)
-        .overlay(alignment: .trailing) {
-            Rectangle()
-                .fill(.white.opacity(0.55))
-                .frame(width: 0.8)
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.top, headerInset)
+        .padding(.bottom, 44)
     }
 
     private var navigationSections: [RootSection] {
@@ -83,51 +86,36 @@ struct SidebarView: View {
     }
 
     private var profileHeader: some View {
-        // The profile block lives in its own card layer so it reads as the
-        // first-class header of the drawer: a rounded surface above the
-        // artwork, a white hairline stroke matching the row circles, and a
-        // soft rose shadow that lifts it off the canvas. The card keeps an
-        // explicit inset from the drawer border and a tight shadow so neither
-        // the card nor its glow reaches past the drawer's hairline edge.
-        EverlyCard(
-            fill: EverlyTheme.cardSurface.opacity(0.92),
-            radius: 18,
-            stroke: .white.opacity(0.78),
-            strokeWidth: 1,
-            shadowColor: EverlyTheme.pinkDeep.opacity(0.12),
-            shadowRadius: 7,
-            padding: 14
-        ) {
-            EverlyPressable(action: openProfile) {
-                HStack(spacing: 13) {
-                    UserAvatarView(
-                        data: currentUserAvatarData,
-                        shortName: currentUser.shortName,
-                        size: 54
-                    )
-                    .overlay {
-                        Circle().stroke(.white.opacity(0.72), lineWidth: 1)
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(currentUser.name)
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(EverlyTheme.ink)
-                            .multilineTextAlignment(.leading)
-                            .lineLimit(2)
-                        Text("我的")
-                            .font(.caption)
-                            .foregroundStyle(EverlyTheme.muted)
-                    }
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(EverlyTheme.ink.opacity(0.55))
+        EverlyPressable(action: openProfile) {
+            HStack(spacing: 10) {
+                UserAvatarView(
+                    data: currentUserAvatarData,
+                    shortName: currentUser.shortName,
+                    size: 52
+                )
+                .overlay {
+                    Circle().strokeBorder(.white.opacity(0.86), lineWidth: 1)
                 }
-                .contentShape(Rectangle())
+                .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(currentUser.name)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(EverlyTheme.ink)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(2)
+                    if let currentUserUID {
+                        Text(verbatim: "UID \(currentUserUID)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(EverlyTheme.textSecondary)
+                    }
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
+        .accessibilityHint(Text("我的"))
         .accessibilityIdentifier("navigation.profile")
-        .padding(.horizontal, 4)
     }
 
     private var backToChatButton: some View {
@@ -154,15 +142,15 @@ struct SidebarView: View {
             close()
         }) {
             HStack(spacing: 14) {
-                Image(systemName: section.icon)
-                    .font(.system(size: 16, weight: .medium))
+                Image(systemName: navigationIcon(section))
+                    .font(.system(size: 22, weight: .light))
                     .foregroundStyle(EverlyTheme.ink.opacity(0.72))
-                    .frame(width: 42, height: 42)
+                    .frame(width: 44, height: 44)
                     .background(
-                        EverlyTheme.cardSurfaceStrong.opacity(selectedSection == section ? 0.76 : 0.48),
+                        .white.opacity(selectedSection == section ? 0.28 : 0.15),
                         in: Circle()
                     )
-                    .overlay { Circle().stroke(.white.opacity(0.72), lineWidth: 1) }
+                    .overlay { Circle().strokeBorder(EverlyKitTheme.goldThread.opacity(0.43), lineWidth: 0.75) }
                     .overlay(alignment: .topTrailing) {
                         if selectedSection == section {
                             Circle()
@@ -172,7 +160,7 @@ struct SidebarView: View {
                         }
                     }
                 Text(verbatim: section.title)
-                    .font(.system(size: 17, weight: selectedSection == section ? .semibold : .regular))
+                    .font(.body.weight(selectedSection == section ? .semibold : .regular))
                     .foregroundStyle(EverlyTheme.ink)
                 Spacer()
             }
@@ -180,6 +168,15 @@ struct SidebarView: View {
             .contentShape(Rectangle())
         }
         .accessibilityIdentifier("navigation.\(section.rawValue)")
+    }
+
+    private func navigationIcon(_ section: RootSection) -> String {
+        switch section {
+        case .moments: "text.bubble"
+        case .relationships: "person.2"
+        case .keepsakes: "bookmark"
+        default: section.icon
+        }
     }
 
     private func auxiliaryButton(_ title: String, icon: String, id: String, action: @escaping () -> Void) -> some View {

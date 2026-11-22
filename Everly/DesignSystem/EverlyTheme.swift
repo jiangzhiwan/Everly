@@ -56,6 +56,18 @@ enum EverlyTheme {
         endPoint: .bottomTrailing
     )
 
+    static let drawerCanvasTop = adaptive(light: .init(0.92, 0.91, 0.91), dark: .init(0.075, 0.07, 0.09))
+    static let mainPageGradient = LinearGradient(
+        stops: [
+            .init(color: drawerCanvasTop, location: 0),
+            .init(color: adaptive(light: .init(0.96, 0.94, 0.93), dark: .init(0.13, 0.105, 0.12)), location: 0.42),
+            .init(color: adaptive(light: .init(0.96, 0.85, 0.83), dark: .init(0.23, 0.135, 0.16)), location: 1)
+        ],
+        startPoint: .top,
+        endPoint: .bottom
+    )
+    static let mainPageGlow = adaptive(light: .init(0.91, 0.70, 0.66), dark: .init(0.50, 0.26, 0.30))
+
     private static func adaptive(light: EverlyColorComponents, dark: EverlyColorComponents) -> Color {
         Color(
             uiColor: UIColor { traits in
@@ -78,9 +90,6 @@ enum EverlyMetrics {
     static let sidebarMaximumWidth: CGFloat = 330
     static let sidebarWidthRatio: CGFloat = 0.76
     static let drawerCornerRadius: CGFloat = 28
-    static let drawerContentEntranceOffset: CGFloat = -22
-    static let drawerAnimationDuration: Double = 0.34
-    static let secondaryPageAnimationDuration: Double = 0.28
 }
 
 /// Shared easing math for interactive and animated motion. Keeping the curve

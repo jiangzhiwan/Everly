@@ -19,3 +19,6 @@ Android/.gradle/
 Android/.gradle-user-home/
 Android/.kotlin/
 Android/local.properties
+
+# Supabase CLI local temp
+supabase/.temp/

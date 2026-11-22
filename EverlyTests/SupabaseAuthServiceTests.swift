@@ -93,6 +93,58 @@ final class SupabaseAuthServiceTests: XCTestCase {
         }
     }
 
+    func testPasswordIdentifierAcceptsEmailOrSevenDigitUID() {
+        XCTAssertEqual(PasswordLoginIdentifier(" 1000000 "), .uid("1000000"))
+        XCTAssertEqual(PasswordLoginIdentifier("9999999"), .uid("9999999"))
+        XCTAssertEqual(PasswordLoginIdentifier(" A@Example.com "), .email("a@example.com"))
+        for invalid in ["0999999", "100000", "10000000", "１００００００", "a@@example.com", "a b@example.com"] {
+            XCTAssertNil(PasswordLoginIdentifier(invalid), invalid)
+        }
+    }
+
+    func testUIDPasswordLoginUsesEdgeFunction() async throws {
+        let transport = StubAuthTransport(responses: [
+            SupabaseTransportResponse(data: jsonData([
+                "access_token": "at", "refresh_token": "rt",
+                "user": ["id": "00000000-0000-0000-0000-000000000001"]
+            ]), statusCode: 200)
+        ])
+        let session = try await makeService(transport).login(uid: "1000000", password: "fixture-password")
+        XCTAssertEqual(session.accessToken, "at")
+        let call = try XCTUnwrap(transport.calls.first)
+        XCTAssertEqual(call.method, "POST")
+        XCTAssertEqual(call.url.path, "/functions/v1/uid-login")
+        let body = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(call.body))
+        XCTAssertEqual(body, ["uid": "1000000", "password": "fixture-password"])
+    }
+
+    func testUIDPasswordLoginMapsInvalidCredentialsAndRateLimit() async {
+        for (status, code, expected) in [
+            (400, "invalid_credentials", SupabaseError.invalidCredentials),
+            (429, "over_request_rate_limit", SupabaseError.rateLimited)
+        ] {
+            let transport = StubAuthTransport(responses: [
+                SupabaseTransportResponse(data: jsonData(["error_code": code]), statusCode: status)
+            ])
+            do {
+                _ = try await makeService(transport).login(uid: "1000000", password: "wrong")
+                XCTFail("Expected rejected login")
+            } catch {
+                XCTAssertEqual(error as? SupabaseError, expected)
+            }
+        }
+    }
+
+    func testSignOutOnlyRevokesCurrentSession() async throws {
+        let transport = StubAuthTransport(responses: [
+            SupabaseTransportResponse(data: Data(), statusCode: 204)
+        ])
+        await makeService(transport).logout(accessToken: "at")
+        let call = try XCTUnwrap(transport.calls.first)
+        XCTAssertEqual(call.url.path, "/auth/v1/logout")
+        XCTAssertEqual(call.url.query, "scope=local")
+    }
+
     // MARK: - OTP login endpoint
 
     func testLoginWithOTPUsesVerifyEndpointNotTokenGrant() async throws {

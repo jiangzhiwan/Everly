@@ -286,7 +286,7 @@ struct ChatView: View {
                             .frame(width: 200, alignment: .leading)
                             .everlySurface()
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(EverlyKitPressStyle())
                         .accessibilityIdentifier("chat.experience.\(experience.id)")
                     }
                 }
@@ -317,7 +317,7 @@ struct ChatView: View {
                 .frame(minHeight: EverlyMetrics.minimumTapSize)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(EverlyKitPressStyle())
             .accessibilityAddTraits(showsEvents ? .isSelected : [])
             .accessibilityIdentifier("chat.event.group")
 
@@ -337,7 +337,7 @@ struct ChatView: View {
                                         .frame(width: 200, alignment: .leading)
                                         .everlySurface()
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(EverlyKitPressStyle())
                                 .accessibilityIdentifier("chat.event.source.\(message.id)")
                             }
                         }
@@ -508,7 +508,7 @@ struct ChatView: View {
 
     private func scrollToLatest(using proxy: ScrollViewProxy) {
         guard let latestID = messages.last?.id else { return }
-        withAnimation(.easeOut(duration: 0.18)) {
+        withAnimation(EverlyKitMotion.value) {
             proxy.scrollTo(latestID, anchor: .bottom)
         }
     }
@@ -673,7 +673,7 @@ private struct MessageBubble: View {
             EverlyProgressView()
                 .padding(.horizontal, 16)
                 .frame(height: 42)
-                .background(EverlyTheme.surface, in: RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous))
+                .everlySurface(tint: EverlyTheme.roseSoft)
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 if let event = message.event {
@@ -707,7 +707,7 @@ private struct MessageBubble: View {
                                 .font(.caption.weight(.bold))
                                 .frame(width: 28, height: 28)
                                 .background(
-                                    (message.isCurrentUser ? Color.white : EverlyTheme.blue).opacity(0.16),
+                                    EverlyTheme.blue.opacity(0.16),
                                     in: Circle()
                                 )
                             Image(systemName: "waveform")
@@ -716,21 +716,21 @@ private struct MessageBubble: View {
                                 .font(.subheadline.weight(.semibold))
                             Spacer(minLength: 6)
                         }
-                        .foregroundStyle(message.isCurrentUser ? Color.white : EverlyTheme.blue)
+                        .foregroundStyle(EverlyTheme.textPrimary)
                     }
                     .accessibilityIdentifier("chat.audio.\(attachmentID)")
                 }
                 if message.event == nil, shouldShowText {
                     Text(message.text)
                         .font(messageFont)
-                        .foregroundStyle(message.isCurrentUser ? Color.white : EverlyTheme.textPrimary)
+                        .foregroundStyle(EverlyTheme.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("chat.messageText.\(message.id)")
                 }
                 if message.status == .failed {
                     Text(message.errorMessage ?? AppLocalization.string("回复生成失败，可重试。"))
                         .font(.caption)
-                        .foregroundStyle(message.isCurrentUser ? Color.white.opacity(0.86) : EverlyTheme.destructive)
+                        .foregroundStyle(EverlyTheme.destructive)
                     if !message.isCurrentUser {
                         EverlyDrawnButton(role: .quiet, action: onRetry) {
                             Label("重试", systemImage: "arrow.clockwise")
@@ -741,21 +741,12 @@ private struct MessageBubble: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
-            .background(
-                message.isCurrentUser ? EverlyTheme.blue : EverlyTheme.surface,
-                in: RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous)
+            .everlySurface(
+                tint: message.isCurrentUser ? EverlyTheme.blue.opacity(0.25) : EverlyTheme.roseSoft,
+                radius: 12,
+                edge: message.status == .failed ? EverlyTheme.destructive.opacity(0.55)
+                    : (message.isCurrentUser ? EverlyTheme.blue.opacity(0.36) : EverlyTheme.rose.opacity(0.55))
             )
-            .overlay {
-                if !message.isCurrentUser {
-                    RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous)
-                        .stroke(
-                            message.status == .failed
-                                ? EverlyTheme.destructive.opacity(0.45)
-                                : EverlyTheme.border.opacity(0.72),
-                            lineWidth: 0.7
-                        )
-                }
-            }
             .frame(maxWidth: 286, alignment: message.isCurrentUser ? .trailing : .leading)
         }
     }

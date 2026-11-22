@@ -3,8 +3,6 @@ import CoreGraphics
 /// Centralizes the thresholds used by the root drawer and edge-back gestures.
 enum AppShellGesturePolicy {
     static let backEdgeWidth: CGFloat = 44
-    static let backGestureCaptureWidth: CGFloat = 20
-    static let gestureHandoffDuration: Double = 0.35
 
     /// Maps raw drag translation to drawer progress. A smooth ease curve keeps
     /// the middle of the swipe lively while softly damping the last stretch,
@@ -34,8 +32,12 @@ enum AppShellGesturePolicy {
         ) >= 0.5
     }
 
+    static func isInBackGestureEdge(_ position: CGFloat) -> Bool {
+        (0...backEdgeWidth).contains(position)
+    }
+
     static func canBeginBackGesture(startX: CGFloat, translation: CGFloat) -> Bool {
-        startX <= backEdgeWidth && translation > 0
+        isInBackGestureEdge(startX) && translation > 0
     }
 
     static func shouldNavigateBack(

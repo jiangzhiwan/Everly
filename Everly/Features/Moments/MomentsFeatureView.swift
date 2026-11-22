@@ -10,6 +10,7 @@ struct MomentsFeatureView: View {
         EverlyScreen(
             title: "动态",
             openSidebar: viewModel.presentSidebar,
+            backgroundPalette: .mainPage,
             trailing: {
                 EverlyIconButton(
                     icon: "square.and.pencil",
@@ -199,7 +200,7 @@ private struct MomentCard: View {
             }
         }
         .padding(14)
-        .everlySurface()
+        .everlySurface(tint: EverlyTheme.violet.opacity(0.17), radius: 13)
     }
 
     private var authorHeader: some View {
@@ -262,7 +263,7 @@ private struct MomentCard: View {
             .accessibilityIdentifier("moments.like.\(moment.id)")
 
             EverlyPressable(action: {
-                withAnimation(.easeInOut(duration: 0.16)) { showsComments.toggle() }
+                withAnimation(EverlyKitMotion.control) { showsComments.toggle() }
             }) {
                 Label("\(moment.commentCount)", systemImage: "bubble.left")
             }

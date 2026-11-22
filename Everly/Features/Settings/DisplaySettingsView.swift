@@ -10,21 +10,20 @@ struct DisplaySettingsView: View {
                 settingsRow("主题") {
                     EverlyDropdown(selection: selection(\.appearance), options: DisplayPreferences.Appearance.allCases) { appearance in
                         switch appearance {
-                        case .system: AppLocalization.string("跟随系统")
-                        case .light: AppLocalization.string("浅色")
-                        case .dark: AppLocalization.string("深色")
+                        case .system: localized("跟随系统")
+                        case .light: localized("浅色")
+                        case .dark: localized("深色")
                         }
                     }
                     .accessibilityIdentifier("display.appearance")
-                    .accessibilityValue(appearanceLabel)
                 }
                 SettingsDivider()
                 settingsRow("聊天字号") {
                     EverlyDropdown(selection: selection(\.chatTextSize), options: DisplayPreferences.ChatTextSize.allCases) { size in
                         switch size {
-                        case .standard: AppLocalization.string("标准")
-                        case .large: AppLocalization.string("较大")
-                        case .extraLarge: AppLocalization.string("特大")
+                        case .standard: localized("标准")
+                        case .large: localized("较大")
+                        case .extraLarge: localized("特大")
                         }
                     }
                     .accessibilityIdentifier("display.chatTextSize")
@@ -33,8 +32,8 @@ struct DisplaySettingsView: View {
                 settingsRow("聊天背景") {
                     EverlyDropdown(selection: selection(\.chatBackground), options: DisplayPreferences.ChatBackground.allCases) { background in
                         background == .artwork
-                            ? AppLocalization.string("久伴插画")
-                            : AppLocalization.string("纯色")
+                            ? localized("久伴插画")
+                            : localized("纯色")
                     }
                     .accessibilityIdentifier("display.chatBackground")
                 }
@@ -43,7 +42,7 @@ struct DisplaySettingsView: View {
                 settingsRow("界面语言") {
                     EverlyDropdown(selection: selection(\.language), options: InterfaceLanguage.allCases) { language in
                         switch language {
-                        case .system: AppLocalization.string("跟随系统")
+                        case .system: localized("跟随系统")
                         case .simplifiedChinese: "简体中文"
                         case .traditionalChinese: "繁體中文"
                         case .english: "English"
@@ -65,12 +64,11 @@ struct DisplaySettingsView: View {
         .padding(12)
     }
 
-    private var appearanceLabel: LocalizedStringKey {
-        switch viewModel.preferences.appearance {
-        case .system: "跟随系统"
-        case .light: "浅色"
-        case .dark: "深色"
-        }
+    private func localized(_ key: String) -> String {
+        let language = viewModel.preferences.language
+        return language == .system
+            ? AppLocalization.string(key)
+            : AppLocalization.string(key, languageCode: language.rawValue)
     }
 
     private func selection<Value>(_ keyPath: WritableKeyPath<DisplayPreferences, Value>) -> Binding<Value> {

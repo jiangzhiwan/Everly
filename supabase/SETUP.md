@@ -45,11 +45,12 @@ Everly 需要:邮箱+密码注册(带验证码确认)、邮箱验证码登录、
 
 ## 第 3 步:执行数据库迁移(核心)
 
-共 3 个 SQL 文件,在项目 `supabase/migrations/` 目录下。**按顺序**执行:
+共 4 个 SQL 文件,在项目 `supabase/migrations/` 目录下。**按顺序**执行:
 
 1. `202611210001_baseline.sql` — 表结构(资料、积分账本、订阅、商店、权益上限)
 2. `202611210002_credit_rpc.sql` — 积分引擎(发放、预扣、结算、流水)
 3. `202611210003_account_state.sql` — 订阅生命周期、结账、账户状态、注册赠送
+4. `202611220001_account_uid.sql` — 为现有账户回填 UID，并为新账号从 1000000 起自动分配七位 UID
 
 操作方法(每个文件一次):
 
@@ -59,7 +60,7 @@ Everly 需要:邮箱+密码注册(带验证码确认)、邮箱验证码登录、
 4. 看到「Success. No rows returned」即为成功。
 5. 若报错:检查是否按顺序执行了前一个文件;报错信息截图发给 Claude。
 
-**验证**:执行完第 3 个文件后,在 SQL Editor 里跑:
+**验证**:执行完迁移后,在 SQL Editor 里跑:
 
 ```sql
 select code, display_name, monthly_grant_credits from everly_private.subscription_plans order by sort_order;
@@ -101,7 +102,7 @@ select product_code, unit, price_cny, credits from everly_private.store_catalog 
 
 ---
 
-## 第 5 步:部署 Edge Functions(3 个)
+## 第 5 步:部署 Edge Functions(4 个)
 
 先装 Supabase CLI(终端里执行,只需一次):
 
@@ -119,15 +120,20 @@ supabase link --project-ref <你的项目REF>
 
 > 项目 REF 的位置:Dashboard「Project Settings」(设置,齿轮图标)→「General」→「Reference ID」,复制那串小写字母数字。
 
-部署 3 个函数(每个部署一次即可):
+部署 4 个函数(每个部署一次即可):
 
 ```bash
 supabase functions deploy ai-gateway
 supabase functions deploy subscription-simulator
 supabase functions deploy delete-account
+supabase functions deploy uid-login
 ```
 
-**验证**:Dashboard 左侧「Edge Functions」能看到 3 个函数,状态为绿色。
+**验证**:Dashboard 左侧「Edge Functions」能看到 4 个函数,状态为绿色。
+
+---
+
+已有环境先应用第四条迁移，再部署 `uid-login`。发布支持 UID 的客户端前，用测试账户在云端账户页查看 UID，然后分别验证邮箱和 UID 密码登录。UID 登录在取得会话之前调用，`supabase/config.toml` 为该函数配置了 `verify_jwt = false`。函数通过 Supabase Auth 验证密码，UID 与邮箱的映射由服务端查询。
 
 ---
 

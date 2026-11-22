@@ -43,7 +43,6 @@ enum AppSheet: String, Identifiable {
     case newConversation
     case newMoment
     case visibleContentSearch
-    case cloudLogin
 
     var id: String { rawValue }
 }

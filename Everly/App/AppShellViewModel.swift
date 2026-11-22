@@ -193,7 +193,6 @@ final class AppShellViewModel {
         guard !didLoad else { return }
         didLoad = true
         reload()
-        Task { await accountSession.restoreIfNeeded() }
     }
 
     func reload() {
@@ -360,19 +359,10 @@ final class AppShellViewModel {
 
     // MARK: - Cloud account
 
-    /// Presents the login sheet when signed out, or the account page when
-    /// signed in. Called from the profile header and the sidebar footer.
-    func openCloudAccount() {
-        if accountSession.isAuthenticated {
-            openPersonalArea(.profile, route: .cloudAccount)
-        } else {
-            activeSheet = .cloudLogin
-        }
-    }
-
-    /// Dismisses the login sheet after a successful login and syncs state.
-    func cloudLoginDidFinish() {
+    func prepareForSignOut() {
         activeSheet = nil
+        dismissVoiceCall()
+        cancelMutableTasks()
     }
 
     func presentSidebar() {
@@ -422,7 +412,7 @@ final class AppShellViewModel {
     }
 
     private func showConversation(_ id: String) {
-        withAnimation(.easeInOut(duration: EverlyMetrics.secondaryPageAnimationDuration)) {
+        withAnimation(EverlyKitMotion.page) {
             selectedSection = .messages
             messagePath = [.conversation(id)]
             isSidebarPresented = false
@@ -488,14 +478,14 @@ final class AppShellViewModel {
     }
 
     func openRelationship(id: String) {
-        withAnimation(.easeInOut(duration: EverlyMetrics.secondaryPageAnimationDuration)) {
+        withAnimation(EverlyKitMotion.page) {
             if selectedSection == .characters { characterPath.append(.person(id)) }
             else { relationshipPath.append(.person(id)) }
         }
     }
 
     func openProfileRoute(_ route: ProfileRoute) {
-        withAnimation(.easeInOut(duration: EverlyMetrics.secondaryPageAnimationDuration)) {
+        withAnimation(EverlyKitMotion.page) {
             profilePath.append(route)
         }
     }
@@ -507,7 +497,7 @@ final class AppShellViewModel {
     func popMessageRoute(animated: Bool) {
         guard !messagePath.isEmpty else { return }
         if animated {
-            withAnimation(.easeInOut(duration: EverlyMetrics.secondaryPageAnimationDuration)) {
+            withAnimation(EverlyKitMotion.page) {
                 releaseVisibleConversationResources()
                 messagePath.removeLast()
             }
@@ -529,7 +519,7 @@ final class AppShellViewModel {
             else { _ = self.relationshipPath.removeLast() }
         }
         if animated {
-            withAnimation(.easeInOut(duration: EverlyMetrics.secondaryPageAnimationDuration)) {
+            withAnimation(EverlyKitMotion.page) {
                 removeRoute()
             }
         } else {
@@ -547,7 +537,7 @@ final class AppShellViewModel {
             modelServicesFeature.selectedCapability = nil
         }
         if animated {
-            withAnimation(.easeInOut(duration: EverlyMetrics.secondaryPageAnimationDuration)) {
+            withAnimation(EverlyKitMotion.page) {
                 _ = profilePath.removeLast()
             }
         } else {
@@ -566,7 +556,7 @@ final class AppShellViewModel {
         case .profile, .settings:
             if modelServicesFeature.selectedCapability != nil {
                 if animated {
-                    withAnimation(.easeInOut(duration: EverlyMetrics.secondaryPageAnimationDuration)) {
+                    withAnimation(EverlyKitMotion.page) {
                         modelServicesFeature.selectedCapability = nil
                     }
                 } else {
@@ -715,17 +705,7 @@ final class AppShellViewModel {
     }
 
     func requestCameraAccess() async -> CameraAccessResult {
-        let source = messagePath.last
-        let result = await dependencies.cameraAccessAuthorizer.requestAccess()
-        guard selectedSection == .messages, let source, messagePath.last == source else {
-            return .unavailable
-        }
-        switch result {
-        case .granted: break
-        case .unavailable: presentedError = AppLocalization.string("此设备没有可用的相机。")
-        case .denied: presentedError = AppLocalization.string("相机权限未开启，请在系统设置中允许访问。")
-        }
-        return result
+        await dependencies.cameraAccessAuthorizer.requestAccess()
     }
 
     func startVoiceRecording(conversationID: String) async -> Bool {
@@ -919,7 +899,7 @@ final class AppShellViewModel {
             do {
                 try await messagesFeature.deleteConversation(conversationID: conversationID)
                 if case .conversation(let visibleID) = messagePath.last, visibleID == conversationID {
-                    withAnimation(.easeInOut(duration: EverlyMetrics.secondaryPageAnimationDuration)) {
+                    withAnimation(EverlyKitMotion.page) {
                         _ = messagePath.removeLast()
                     }
                 }

@@ -33,9 +33,8 @@ struct MessagesFeatureView: View {
             messagesRoot
                 .id("messages-root")
                 .offset(x: rootOffset)
-                .allowsHitTesting(viewModel.messagePath.isEmpty || backProgress >= 0.999)
-                .accessibilityHidden(!viewModel.messagePath.isEmpty && backProgress < 0.999)
-                .accessibilityElement(children: viewModel.messagePath.isEmpty ? .contain : .ignore)
+                .allowsHitTesting(viewModel.messagePath.isEmpty)
+                .accessibilityHidden(!viewModel.messagePath.isEmpty)
                 .zIndex(0)
 
             if let route = viewModel.messagePath.last,
@@ -196,6 +195,7 @@ struct MessagesFeatureView: View {
         EverlyScreen(
             title: "聊天",
             openSidebar: viewModel.presentSidebar,
+            backgroundPalette: .mainPage,
             trailing: {
                 HStack(spacing: 8) {
                     EverlyIconButton(

@@ -907,3 +907,28 @@
 "这个请求超出了互动内容边界。可以继续进行成年、自愿且非露骨的互动。" = "This request is outside Everly’s content boundaries. You can continue with consensual, non-explicit adult interactions.";
 
 "resend_cooldown_format" = "Resend available in %lld s";
+
+"请输入有效的邮箱地址。" = "Enter a valid email address.";
+"密码至少需要 6 个字符。" = "Your password must contain at least 6 characters.";
+"两次输入的密码不一致。" = "The passwords do not match.";
+"存储到文件" = "Save to Files";
+
+"邮箱或 7 位 UID" = "Email or 7-digit UID";
+"邮箱、UID 或密码不正确。" = "Incorrect email, UID, or password.";
+
+"订阅（模拟支付）" = "Subscriptions (Simulated)";
+"月付" = "Monthly";
+"年付" = "Annual";
+"订阅周期" = "Billing period";
+"当前订阅" = "Current plan";
+"模拟购买 %@ · %@" = "Simulate purchase: %@ · %@";
+"切换后，新订阅周期立即开始。" = "The new billing period starts immediately.";
+"角色数量" = "Characters";
+"每角色会话" = "Chats per character";
+"大文件解析" = "Large file parsing";
+"每日自主互动" = "Daily interactions";
+"每月赠送积分" = "Monthly credits";
+"sidebar_credit_balance_format" = "Credits left: %@";
+"不限" = "Unlimited";
+"可用" = "Included";
+"未开放" = "Not included";

@@ -1,7 +1,9 @@
+import EverlyKit
 import SwiftUI
 import UniformTypeIdentifiers
 
 struct RelationshipsFeatureView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var viewModel: AppShellViewModel
     let isCharacterLibrary: Bool
     @Environment(\.everlyBackGestureProgress) private var backProgress
@@ -24,9 +26,8 @@ struct RelationshipsFeatureView: View {
             relationshipsRoot
                 .id("relationships-root")
                 .offset(x: rootOffset)
-                .allowsHitTesting(personPath.isEmpty || backProgress >= 0.999)
-                .accessibilityHidden(!personPath.isEmpty && backProgress < 0.999)
-                .accessibilityElement(children: personPath.isEmpty ? .contain : .ignore)
+                .allowsHitTesting(personPath.isEmpty)
+                .accessibilityHidden(!personPath.isEmpty)
                 .zIndex(0)
 
             if let route = personPath.last {
@@ -37,6 +38,7 @@ struct RelationshipsFeatureView: View {
                     .zIndex(1)
             }
         }
+        .animation(reduceMotion ? nil : EverlyKitMotion.page, value: personPath)
         .sheet(item: $groupEditor) { presentation in
             RelationshipGroupEditorSheet(
                 people: viewModel.people,
@@ -151,9 +153,13 @@ struct RelationshipsFeatureView: View {
     }
 
     private var relationshipsRoot: some View {
-        EverlyScreen(title: isCharacterLibrary ? "角色" : "关系", openSidebar: viewModel.presentSidebar, trailing: {
+        EverlyScreen(
+            title: isCharacterLibrary ? "角色" : "关系",
+            openSidebar: viewModel.presentSidebar,
+            backgroundPalette: .mainPage
+        ) {
             if isCharacterLibrary { characterManagementMenu }
-        }) {
+        } content: {
             ScrollView {
                 LazyVStack(spacing: 12) {
                     switch viewModel.relationshipsFeature.loadState {
@@ -289,15 +295,15 @@ struct RelationshipsFeatureView: View {
         }) {
             Text(title)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(selectedGroupID == id ? .white : EverlyTheme.textPrimary)
+                .foregroundStyle(selectedGroupID == id ? EverlyKitTheme.thread : EverlyTheme.textPrimary)
                 .padding(.horizontal, 12)
                 .frame(height: 32)
                 .background(
-                    selectedGroupID == id ? EverlyTheme.blue : EverlyTheme.surface,
+                    selectedGroupID == id ? EverlyTheme.roseSoft : EverlyTheme.canvas,
                     in: Capsule()
                 )
                 .overlay {
-                    Capsule().stroke(EverlyTheme.border.opacity(0.72), lineWidth: 0.7)
+                    Capsule().strokeBorder(EverlyKitTheme.goldThread.opacity(selectedGroupID == id ? 0.73 : 0.37), lineWidth: 0.7)
                 }
         }
         .accessibilityIdentifier("relationships.group.\(id ?? "all")")

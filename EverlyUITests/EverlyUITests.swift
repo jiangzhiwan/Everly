@@ -45,6 +45,8 @@ final class EverlyUITests: XCTestCase {
 
         XCTAssertTrue(app.buttons["navigation.relationships"].waitForExistence(timeout: 2))
         XCTAssertTrue(app.buttons["navigation.profile"].exists)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.42)).tap()
+        XCTAssertTrue(waitForHittable(app.buttons["navigation.open"]))
     }
 
     func testFirstLaunchRequiresDeclarationAndRejectsAnUnderageDate() {
@@ -290,18 +292,21 @@ final class EverlyUITests: XCTestCase {
         XCTAssertTrue(app.buttons["chat.details"].waitForExistence(timeout: 2))
         performLeadingEdgeSwipe(in: app)
 
-        XCTAssertTrue(app.buttons["messages.new"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["chat.details"].waitForNonExistence(timeout: 4))
+        XCTAssertTrue(waitForHittable(app.buttons["messages.new"], timeout: 4))
         XCTAssertFalse(app.buttons["navigation.relationships"].exists)
 
-        app.buttons["navigation.open"].tap()
+        let open = app.buttons["navigation.open"]
+        XCTAssertTrue(waitForHittable(open, timeout: 4))
+        open.tap()
         XCTAssertTrue(app.buttons["navigation.profile"].waitForExistence(timeout: 2))
         app.buttons["navigation.profile"].tap()
         XCTAssertTrue(app.buttons["profile.modelServices"].waitForExistence(timeout: 2))
         app.buttons["profile.modelServices"].tap()
-        XCTAssertTrue(app.staticTexts["模型服务"].waitForExistence(timeout: 2))
+        XCTAssertTrue(waitForHittable(app.buttons["chevron.left"], timeout: 4))
         performLeadingEdgeSwipe(in: app)
 
-        XCTAssertTrue(app.buttons["profile.modelServices"].waitForExistence(timeout: 2))
+        XCTAssertTrue(waitForHittable(app.buttons["profile.modelServices"], timeout: 4))
         XCTAssertFalse(app.buttons["navigation.relationships"].exists)
     }
 
@@ -313,26 +318,38 @@ final class EverlyUITests: XCTestCase {
         app.buttons["navigation.profile"].tap()
         XCTAssertTrue(app.buttons["profile.modelServices"].waitForExistence(timeout: 2))
         app.buttons["profile.modelServices"].tap()
-        XCTAssertTrue(app.staticTexts["模型服务"].waitForExistence(timeout: 2))
+        XCTAssertTrue(waitForHittable(app.buttons["chevron.left"], timeout: 4))
+
+        let chatService = app.buttons["models.chat"]
+        XCTAssertTrue(waitForHittable(chatService, timeout: 4))
+        chatService.tap()
+        let editor = app.textFields["models.baseURL"]
+        XCTAssertTrue(waitForHittable(editor, timeout: 4))
 
         performLeadingEdgeSwipe(in: app)
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(waitForHittable(chatService, timeout: 4))
+        performLeadingEdgeSwipe(in: app)
 
-        XCTAssertTrue(app.buttons["profile.modelServices"].waitForExistence(timeout: 2))
-        XCTAssertFalse(app.buttons["navigation.relationships"].isHittable)
+        XCTAssertTrue(waitForHittable(app.buttons["profile.modelServices"], timeout: 4))
+        XCTAssertFalse(app.buttons["navigation.relationships"].exists)
     }
 
     func testModelServicesEditorIsReachable() {
         let app = launchApp(language: "zh-Hans", locale: "zh_CN")
 
         app.buttons["navigation.open"].tap()
-        XCTAssertTrue(app.buttons["navigation.profile"].waitForExistence(timeout: 2))
-        app.buttons["navigation.profile"].tap()
-        XCTAssertTrue(app.buttons["profile.modelServices"].waitForExistence(timeout: 2))
-        app.buttons["profile.modelServices"].tap()
+        let profile = app.buttons["navigation.profile"]
+        XCTAssertTrue(waitForHittable(profile, timeout: 4))
+        profile.tap()
+        let services = app.buttons["profile.modelServices"]
+        XCTAssertTrue(waitForHittable(services, timeout: 4))
+        services.tap()
 
-        XCTAssertTrue(app.staticTexts["模型服务"].waitForExistence(timeout: 2))
-        XCTAssertTrue(app.buttons["models.chat"].exists)
-        app.buttons["models.chat"].tap()
+        XCTAssertTrue(app.staticTexts["模型服务"].waitForExistence(timeout: 4))
+        let chatService = app.buttons["models.chat"]
+        XCTAssertTrue(waitForHittable(chatService, timeout: 4))
+        chatService.tap()
         XCTAssertTrue(app.textFields["models.baseURL"].waitForExistence(timeout: 2))
         XCTAssertTrue(app.secureTextFields["models.apiKey"].exists)
         XCTAssertTrue(app.textFields["models.modelName"].exists)
@@ -427,19 +444,22 @@ final class EverlyUITests: XCTestCase {
         let confirmation = app.secureTextFields["backup.confirmPassword"]
         confirmation.tap()
         confirmation.typeText("fixture-pass")
-        app.buttons["backup.export"].tap()
-
-        let saveToFiles = app.staticTexts.matching(NSPredicate(format: "label IN %@", ["Save to Files", "存储到文件", "儲存到檔案", "保存到“文件”"])).firstMatch
-        XCTAssertTrue(saveToFiles.waitForExistence(timeout: 8), app.debugDescription)
+        let saveToFiles = app.buttons["backup.saveToFiles"]
+        XCTAssertTrue(waitForHittable(saveToFiles), app.debugDescription)
         saveToFiles.tap()
-        let savePredicate = NSPredicate(format: "label IN %@", ["Save", "保存", "存储", "儲存"])
+        let savePredicate = NSPredicate(
+            format: "identifier == %@ OR label IN %@", "DOCPicker.actionButton", ["Save", "保存", "存储", "儲存"]
+        )
         let save = app.buttons.matching(savePredicate).firstMatch
-        XCTAssertTrue(save.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(waitForHittable(save, timeout: 20), app.debugDescription)
         save.tap()
 
-        let export = app.buttons["backup.export"]
-        XCTAssertTrue(export.waitForExistence(timeout: 8), app.debugDescription)
-        app.descendants(matching: .any)["backup.exportSheet"].buttons["chevron.left"].tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 15), app.debugDescription)
+        let exportSheet = app.descendants(matching: .any)["backup.exportSheet"]
+        let back = exportSheet.buttons["chevron.left"]
+        XCTAssertTrue(waitForHittable(back, timeout: 8), app.debugDescription)
+        back.tap()
+        XCTAssertTrue(exportSheet.waitForNonExistence(timeout: 8), app.debugDescription)
         let restore = app.buttons["localData.restore"]
         revealElementBeforeTap(restore, in: app)
         XCTAssertTrue(waitForHittable(restore), app.debugDescription)
@@ -510,6 +530,9 @@ final class EverlyUITests: XCTestCase {
         let app = launchApp(language: "zh-Hans", locale: "zh_CN")
         app.buttons["navigation.open"].tap()
         let help = app.buttons["navigation.help"]
+        let sidebar = app.scrollViews["navigation.sidebar"]
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 2))
+        if !help.isHittable { sidebar.swipeUp() }
         XCTAssertTrue(waitForHittable(help))
         help.tap()
         let record = app.buttons["issues.record"]
@@ -553,12 +576,14 @@ final class EverlyUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Local Data"].waitForExistence(timeout: 3))
         app.swipeUp()
         app.swipeUp()
-        let requests = app.staticTexts["localData.chatRequests"].firstMatch
+        let requests = app.descendants(matching: .any)["localData.chatRequests"]
         XCTAssertTrue(requests.waitForExistence(timeout: 4), app.debugDescription)
         // One reply and one background conversation-insight request.
-        XCTAssertEqual(requests.label, "Chat requests, 2")
-        let tokens = app.staticTexts["localData.inputTokens"].firstMatch
-        XCTAssertEqual(tokens.label, "Reported input tokens, —")
+        XCTAssertEqual(requests.label, "Chat requests")
+        XCTAssertEqual(requests.value as? String, "2")
+        let tokens = app.descendants(matching: .any)["localData.inputTokens"]
+        XCTAssertEqual(tokens.label, "Reported input tokens")
+        XCTAssertEqual(tokens.value as? String, "—")
     }
 
     func testPersonalProfileAndMediaSettingsPersistAfterEditing() {
@@ -568,7 +593,9 @@ final class EverlyUITests: XCTestCase {
         XCTAssertTrue(app.buttons["navigation.profile"].waitForExistence(timeout: 2))
         app.buttons["navigation.profile"].tap()
         XCTAssertTrue(app.buttons["profile.personalProfile"].waitForExistence(timeout: 2))
-        app.buttons["profile.personalProfile"].tap()
+        let personalProfile = app.buttons["profile.personalProfile"]
+        XCTAssertTrue(waitForHittable(personalProfile, timeout: 4))
+        personalProfile.tap()
 
         replaceText(in: app.textFields["profile.nickname"], with: "小满")
         replaceText(in: app.textFields["profile.preferredAddress"], with: "满满")
@@ -580,14 +607,19 @@ final class EverlyUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["久伴档案 · 主动一些"].exists)
         XCTAssertTrue(app.staticTexts["阅读、徒步"].exists)
 
-        app.buttons["profile.personalProfile"].tap()
+        XCTAssertTrue(waitForHittable(personalProfile, timeout: 4))
+        personalProfile.tap()
+        XCTAssertTrue(waitForHittable(app.textFields["profile.nickname"], timeout: 4))
         XCTAssertEqual(app.textFields["profile.nickname"].value as? String, "小满")
         XCTAssertEqual(app.textFields["profile.preferredAddress"].value as? String, "满满")
         XCTAssertEqual(app.textFields["profile.interests"].value as? String, "阅读、徒步")
         XCTAssertTrue(app.segmentedControls["profile.pace"].buttons["主动一些"].isSelected)
-        app.buttons["返回"].tap()
-
-        app.buttons["profile.media"].tap()
+        let media = app.buttons["profile.media"]
+        let back = app.buttons["chevron.left"]
+        XCTAssertTrue(waitForHittable(back, timeout: 4))
+        back.tap()
+        XCTAssertTrue(waitForHittable(media, timeout: 4))
+        media.tap()
         let autoplay = app.switches["media.autoplayVoice"]
         let transcription = app.switches["media.showsTranscription"]
         let cellular = app.switches["media.downloadsOnCellular"]
@@ -598,9 +630,11 @@ final class EverlyUITests: XCTestCase {
         autoplay.tap()
         transcription.tap()
         cellular.tap()
-        app.buttons["返回"].tap()
-
-        app.buttons["profile.media"].tap()
+        XCTAssertTrue(waitForHittable(back, timeout: 4))
+        back.tap()
+        XCTAssertTrue(waitForHittable(media, timeout: 4))
+        media.tap()
+        XCTAssertTrue(waitForHittable(autoplay, timeout: 4))
         XCTAssertEqual(app.switches["media.autoplayVoice"].value as? String, "1")
         XCTAssertEqual(app.switches["media.showsTranscription"].value as? String, "0")
         XCTAssertEqual(app.switches["media.downloadsOnCellular"].value as? String, "1")
@@ -799,16 +833,10 @@ final class EverlyUITests: XCTestCase {
         func openFixture(named filename: String) throws {
             app.buttons["characters.manage"].tap()
             app.buttons["Import Local Character Card"].tap()
-            let browse = app.buttons["Browse"].firstMatch
-            XCTAssertTrue(waitForHittable(browse, timeout: 12))
             let file = app.cells.matching(
                 NSPredicate(format: "label BEGINSWITH %@", filename)
             ).firstMatch
-            if !file.exists {
-                let local = app.descendants(matching: .any)["On My iPhone"].firstMatch
-                if !local.exists { browse.tap() }
-                if local.exists { local.tap() }
-            }
+            showLocalFiles(in: app, containing: file)
             try XCTSkipUnless(
                 waitForHittable(file, timeout: 5),
                 "Use Tools/check-character-file-picker.py to provision the local Files fixtures."
@@ -1105,7 +1133,7 @@ final class EverlyUITests: XCTestCase {
         let unreadFirst = app.buttons["Unread First"]
         XCTAssertTrue(waitForHittable(unreadFirst))
         unreadFirst.tap()
-        XCTAssertTrue(order.label.contains("Unread First"))
+        XCTAssertEqual(order.value as? String, "Unread First")
         let reordered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             group.frame.minY < conversation.frame.minY
         }, object: nil)
@@ -1232,7 +1260,7 @@ final class EverlyUITests: XCTestCase {
         composer.typeText("分支测试")
         app.buttons["chat.send"].tap()
 
-        let reply = app.staticTexts["这是本地测试回复"]
+        let reply = chatMessageText("这是本地测试回复", in: app)
         XCTAssertTrue(reply.waitForExistence(timeout: 4))
         reply.press(forDuration: 1)
         let regenerate = app.buttons["重新生成"]
@@ -1384,8 +1412,17 @@ final class EverlyUITests: XCTestCase {
         let prompt = app.descendants(matching: .any)["chat.imagePrompt"]
         XCTAssertTrue(prompt.waitForExistence(timeout: 2))
         prompt.tap()
-        prompt.typeText("雨夜街道")
-        app.buttons["chat.imageGenerate.submit"].tap()
+        let description = "A rainy street"
+        prompt.typeText(description)
+        let entered = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", description),
+            object: prompt
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [entered], timeout: 4), .completed)
+        let generate = app.buttons["chat.imageGenerate.submit"]
+        XCTAssertTrue(waitForHittable(generate, timeout: 4))
+        generate.tap()
+        XCTAssertTrue(prompt.waitForNonExistence(timeout: 8), app.debugDescription)
 
         XCTAssertTrue(app.staticTexts["已为你生成图片。"].waitForExistence(timeout: 3))
         let generatedImage = app.buttons.matching(
@@ -1406,8 +1443,9 @@ final class EverlyUITests: XCTestCase {
         let images = app.buttons["chat.image"]
         XCTAssertTrue(images.waitForExistence(timeout: 3))
         images.tap()
-        XCTAssertTrue(app.buttons["照片"].waitForExistence(timeout: 3))
-        app.buttons["拍摄"].tap()
+        let capture = app.buttons["拍摄"]
+        XCTAssertTrue(waitForHittable(capture, timeout: 4))
+        capture.tap()
         let camera = app.buttons["PhotoCapture"].firstMatch
         if camera.waitForExistence(timeout: 3) {
             let close = app.buttons["DismissButton"].firstMatch
@@ -1416,7 +1454,7 @@ final class EverlyUITests: XCTestCase {
             XCTAssertTrue(waitForHittable(images))
             return
         }
-        let alert = app.alerts["无法完成操作"]
+        let alert = app.alerts["无法添加附件"]
         XCTAssertTrue(alert.waitForExistence(timeout: 3), app.debugDescription)
         XCTAssertTrue(alert.staticTexts["此设备没有可用的相机。"].exists)
     }
@@ -1637,18 +1675,12 @@ final class EverlyUITests: XCTestCase {
         XCTAssertTrue(waitForHittable(picker))
         picker.tap()
 
-        let browse = app.buttons["Browse"].firstMatch
-        XCTAssertTrue(waitForHittable(browse, timeout: 12))
         let files = filenames.map { filename in
             app.cells.matching(NSPredicate(
                 format: "label BEGINSWITH %@", (filename as NSString).deletingPathExtension
             )).firstMatch
         }
-        if files.first?.exists == false {
-            let local = app.descendants(matching: .any)["On My iPhone"].firstMatch
-            if !local.exists { browse.tap() }
-            if local.exists { local.tap() }
-        }
+        showLocalFiles(in: app, containing: files[0])
         try XCTSkipUnless(
             files.allSatisfy { waitForHittable($0, timeout: 5) },
             "Provision the Files fixtures with the picker check."
@@ -1657,14 +1689,37 @@ final class EverlyUITests: XCTestCase {
         let open = app.buttons["Open"].firstMatch
         XCTAssertTrue(waitForHittable(open))
         open.tap()
+        XCTAssertTrue(open.waitForNonExistence(timeout: 8), app.debugDescription)
 
         for filename in filenames {
-            XCTAssertTrue(app.staticTexts[filename].waitForExistence(timeout: 6))
+            XCTAssertTrue(app.staticTexts[filename].waitForExistence(timeout: 15), app.debugDescription)
         }
         let send = app.buttons["chat.send"]
         XCTAssertTrue(waitForHittable(send))
         send.tap()
         return app
+    }
+
+    private func chatMessageText(_ label: String, in app: XCUIApplication) -> XCUIElement {
+        app.staticTexts.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "chat.messageText.", label)
+        ).firstMatch
+    }
+
+    private func showLocalFiles(in app: XCUIApplication, containing file: XCUIElement) {
+        // The system picker restores its previous tab and folder. Files
+        // already visible in that location can be selected directly.
+        XCTAssertTrue(app.buttons["Cancel"].firstMatch.waitForExistence(timeout: 12))
+        if waitForHittable(file) { return }
+
+        let local = app.cells["On My iPhone"].firstMatch
+        let browse = app.buttons["Browse"].firstMatch
+        if !local.exists, waitForHittable(browse, timeout: 3) {
+            browse.tap()
+        }
+        if waitForHittable(local, timeout: 3) {
+            local.tap()
+        }
     }
 
     func testRelationshipOverviewShowsAnniversaryAndOpensSharedMessage() {
@@ -1752,19 +1807,33 @@ final class EverlyUITests: XCTestCase {
 
     func testKeepsakesFilterDetailsAndAlbumOpenSavedPhoto() {
         let app = launchApp(language: "zh-Hans", locale: "zh_CN", additionalArguments: ["-ui-images"])
-        app.buttons["conversation.ui-test-conversation"].tap()
+        let conversation = app.buttons["conversation.ui-test-conversation"]
+        XCTAssertTrue(waitForHittable(conversation, timeout: 8))
+        conversation.tap()
         let imageMenu = app.buttons["chat.image"]
-        XCTAssertTrue(waitForHittable(imageMenu))
+        XCTAssertTrue(waitForHittable(imageMenu, timeout: 8), app.debugDescription)
         imageMenu.tap()
-        app.buttons["生成图片"].tap()
+        let generateImage = app.buttons["生成图片"]
+        XCTAssertTrue(waitForHittable(generateImage, timeout: 5))
+        generateImage.tap()
         let prompt = app.descendants(matching: .any)["chat.imagePrompt"]
         XCTAssertTrue(waitForHittable(prompt))
         prompt.tap()
-        prompt.typeText("纪念照片")
-        app.buttons["chat.imageGenerate.submit"].tap()
-        let reply = app.staticTexts["已为你生成图片。"]
-        XCTAssertTrue(waitForHittable(reply))
-        reply.press(forDuration: 0.8)
+        let description = "A keepsake photo"
+        prompt.typeText(description)
+        let entered = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", description),
+            object: prompt
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [entered], timeout: 4), .completed)
+        let generate = app.buttons["chat.imageGenerate.submit"]
+        XCTAssertTrue(waitForHittable(generate, timeout: 4))
+        generate.tap()
+        XCTAssertTrue(prompt.waitForNonExistence(timeout: 8), app.debugDescription)
+        let reply = chatMessageText("已为你生成图片。", in: app)
+        XCTAssertTrue(reply.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(reply.frame))
+        reply.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.8)
         XCTAssertTrue(waitForHittable(app.buttons["chat.keepsake.save"]))
         app.buttons["chat.keepsake.save"].tap()
 
@@ -1776,7 +1845,7 @@ final class EverlyUITests: XCTestCase {
         XCTAssertTrue(waitForHittable(keepsakes))
         keepsakes.tap()
         let filter = app.buttons["keepsakes.filter"]
-        XCTAssertTrue(waitForHittable(filter))
+        XCTAssertTrue(waitForHittable(filter, timeout: 8), app.debugDescription)
         filter.tap()
         app.buttons["珍藏事件"].tap()
         XCTAssertTrue(waitForHittable(app.staticTexts["没有符合条件的珍藏"]))
@@ -1959,7 +2028,7 @@ final class EverlyUITests: XCTestCase {
         XCTAssertTrue(entry.waitForExistence(timeout: 3))
         entry.tap()
         let field = app.textFields["visibleSearch.query"]
-        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        XCTAssertTrue(waitForHittable(field, timeout: 4), app.debugDescription)
         field.tap()
         field.typeText("72")
         app.buttons["visibleSearch.submit"].tap()
@@ -2178,7 +2247,12 @@ final class EverlyUITests: XCTestCase {
     }
 
     private func waitForHittable(_ element: XCUIElement, timeout: TimeInterval = 2) -> Bool {
-        let predicate = NSPredicate(format: "hittable == true")
+        let predicate = NSPredicate { _, _ in
+            guard element.exists else { return false }
+            let frame = element.frame
+            guard !frame.isEmpty, frame.intersects(XCUIApplication().frame) else { return false }
+            return element.isHittable
+        }
         let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
         return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
     }

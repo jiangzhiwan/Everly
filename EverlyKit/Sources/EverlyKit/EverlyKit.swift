@@ -35,6 +35,14 @@ public enum EverlyKitTheme {
     public static let blue = adaptive(light: 0.42, 0.62, 0.94, dark: 0.55, 0.72, 1.0)
     public static let mint = adaptive(light: 0.33, 0.70, 0.62, dark: 0.35, 0.76, 0.67)
     public static let destructive = adaptive(light: 0.79, 0.23, 0.24, dark: 1.0, 0.43, 0.44)
+    public static let thread = adaptive(light: 0.52, 0.20, 0.34, dark: 1.0, 0.72, 0.82)
+    public static let ribbon = adaptive(light: 0.53, 0.23, 0.37, dark: 0.52, 0.24, 0.39)
+    fileprivate static let primaryButtonRose = adaptive(light: 0.98, 0.81, 0.87, dark: 0.48, 0.31, 0.40)
+    fileprivate static let primaryButtonApricot = adaptive(light: 1.0, 0.91, 0.81, dark: 0.42, 0.32, 0.31)
+    fileprivate static let primaryButtonInk = adaptive(light: 0.38, 0.17, 0.27, dark: 1.0, 0.94, 0.93)
+    public static let goldThread = adaptive(light: 0.68, 0.48, 0.29, dark: 0.79, 0.60, 0.39)
+    public static let goldWash = adaptive(light: 1.0, 0.90, 0.71, dark: 0.29, 0.20, 0.15)
+    public static let paperEdge = adaptive(light: 0.76, 0.50, 0.55, dark: 0.56, 0.35, 0.44)
     public static let border = adaptive(light: 0.74, 0.86, 1.0, dark: 0.40, 0.34, 0.52)
 }
 
@@ -52,28 +60,48 @@ public enum EverlyKitMotion {
     public static let selection = Animation.spring(response: 0.24, dampingFraction: 0.82)
     public static let value = Animation.easeOut(duration: 0.18)
     public static let calendar = Animation.easeInOut(duration: 0.24)
+    public static let page = Animation.easeInOut(duration: 0.28)
+    public static let drawer = Animation.easeOut(duration: 0.34)
     public static let progress = Animation.linear(duration: 0.8)
 }
 
-private struct EverlyControlShape: Shape {
+private struct EverlyControlShape: InsettableShape {
     var radius: CGFloat = EverlyKitMetrics.controlRadius
 
+    private var insetAmount: CGFloat = 0
+
+    init(radius: CGFloat = EverlyKitMetrics.controlRadius) {
+        self.radius = radius
+    }
+
     func path(in rect: CGRect) -> Path {
-        RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: rect)
+        EverlyStationery.outline(radius: radius).inset(by: insetAmount).path(in: rect)
+    }
+
+    func inset(by amount: CGFloat) -> Self {
+        var shape = self
+        shape.insetAmount += amount
+        return shape
     }
 }
 
 private struct EverlyControlChrome: ViewModifier {
-    var fill: Color = EverlyKitTheme.surface
-    var stroke: Color = EverlyKitTheme.border
+    var fill: Color = EverlyKitTheme.canvas
+    var stroke: Color = EverlyKitTheme.paperEdge
     var isFocused = false
 
     func body(content: Content) -> some View {
         content
-            .background(EverlyControlShape().fill(fill))
+            .background {
+                let shape = EverlyControlShape()
+                shape.fill(fill)
+                shape.fill(EverlyStationery.paper(strength: isFocused ? 0.62 : 0.32))
+            }
             .overlay {
                 EverlyControlShape()
-                    .stroke(stroke.opacity(isFocused ? 1 : 0.72), lineWidth: isFocused ? 1.4 : 0.8)
+                    .strokeBorder(isFocused ? EverlyKitTheme.goldThread : stroke.opacity(0.50),
+                                  lineWidth: isFocused ? 1.2 : 0.8)
+                    .allowsHitTesting(false)
             }
             .animation(EverlyKitMotion.control, value: isFocused)
     }
@@ -101,12 +129,29 @@ public struct EverlyButton<Label: View>: View {
                 .frame(minHeight: EverlyKitMetrics.controlHeight)
                 .frame(maxWidth: role == .quiet ? nil : .infinity)
                 .padding(.horizontal, 16)
-                .background(background)
-                .clipShape(EverlyControlShape(radius: role == .quiet ? 8 : EverlyKitMetrics.controlRadius))
-                .overlay {
-                    if role != .quiet {
-                        EverlyControlShape(radius: EverlyKitMetrics.controlRadius)
-                            .stroke(border, lineWidth: role == .prominent ? 0 : 0.8)
+                .background {
+                    let shape = EverlyControlShape(radius: role == .quiet ? 8 : EverlyKitMetrics.controlRadius)
+                    switch role {
+                    case .prominent:
+                        shape.fill(
+                            LinearGradient(
+                                colors: [EverlyKitTheme.primaryButtonRose, EverlyKitTheme.primaryButtonApricot],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        shape.strokeBorder(EverlyKitTheme.paperEdge.opacity(0.62), lineWidth: 0.8)
+                        shape.inset(by: 2)
+                            .strokeBorder(EverlyKitTheme.goldThread.opacity(0.44), lineWidth: 0.55)
+                    case .normal:
+                        shape.fill(EverlyKitTheme.canvas)
+                        shape.fill(EverlyStationery.paper())
+                        shape.strokeBorder(EverlyKitTheme.paperEdge.opacity(0.48), lineWidth: 0.75)
+                    case .destructive:
+                        shape.fill(EverlyKitTheme.destructive.opacity(0.09))
+                        shape.strokeBorder(EverlyKitTheme.destructive.opacity(0.29), lineWidth: 0.8)
+                    case .quiet:
+                        Color.clear
                     }
                 }
         }
@@ -115,27 +160,12 @@ public struct EverlyButton<Label: View>: View {
 
     private var foreground: Color {
         switch role {
-        case .prominent: .white
+        case .prominent: EverlyKitTheme.primaryButtonInk
         case .destructive: EverlyKitTheme.destructive
         case .normal, .quiet: EverlyKitTheme.ink
         }
     }
 
-    private var background: Color {
-        switch role {
-        case .prominent: EverlyKitTheme.blue
-        case .destructive: EverlyKitTheme.destructive.opacity(0.11)
-        case .normal: EverlyKitTheme.surface
-        case .quiet: .clear
-        }
-    }
-
-    private var border: Color {
-        switch role {
-        case .destructive: EverlyKitTheme.destructive.opacity(0.26)
-        default: EverlyKitTheme.border.opacity(0.75)
-        }
-    }
 }
 
 /// A layout-neutral pressable wrapper for rows that provide their own chrome.
@@ -247,18 +277,21 @@ public struct EverlyTextField: View {
                 .foregroundStyle(EverlyKitTheme.ink)
                 .focused($focused)
                 .onSubmit { onSubmit?() }
-                if !text.isEmpty {
+                if isSecure || !text.isEmpty {
                     EverlyIconButton(systemName: "xmark.circle.fill", accessibilityLabel: "清除", tint: EverlyKitTheme.muted) {
                         text = ""
                     }
                     .frame(width: 30, height: 30)
+                    .opacity(text.isEmpty ? 0 : 1)
+                    .allowsHitTesting(!text.isEmpty)
+                    .accessibilityHidden(text.isEmpty)
                     .transition(.scale(scale: 0.72).combined(with: .opacity))
                 }
             }
             .padding(.horizontal, 12)
             .frame(minHeight: axis == .vertical ? 84 : EverlyKitMetrics.controlHeight)
             .modifier(EverlyControlChrome(isFocused: focused))
-            .animation(EverlyKitMotion.control, value: text.isEmpty)
+            .animation(isSecure ? nil : EverlyKitMotion.control, value: text.isEmpty)
         }
         // Two-way sync between the field's own focus state and the caller's
         // binding: external writes move focus, internal focus changes are
@@ -526,6 +559,7 @@ public struct EverlyDropdown<Option: Hashable>: View {
                 .modifier(EverlyControlChrome())
             }
             .buttonStyle(EverlyKitPressStyle())
+            .accessibilityValue(Text(optionTitle(selection)))
             .animation(EverlyKitMotion.control, value: isPresented)
             .popover(isPresented: $isPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
                 ScrollView {
@@ -586,7 +620,6 @@ public struct EverlyActionMenu: View {
     private let accessibilityLabel: String
     private let tint: Color
     private let actions: [Action]
-    @State private var isPresented = false
 
     public init(
         labelIcon: String,
@@ -603,8 +636,17 @@ public struct EverlyActionMenu: View {
     }
 
     public var body: some View {
-        Button {
-            withAnimation(EverlyKitMotion.control) { isPresented = true }
+        Menu {
+            ForEach(actions) { item in
+                Button(role: item.isDestructive ? .destructive : nil, action: item.action) {
+                    let title = LocalizedStringKey(item.title)
+                    if let systemImage = item.systemImage {
+                        Label { Text(title, bundle: .main) } icon: { Image(systemName: systemImage) }
+                    } else {
+                        Text(title, bundle: .main)
+                    }
+                }
+            }
         } label: {
             HStack(spacing: 7) {
                 if let labelTitle {
@@ -619,35 +661,9 @@ public struct EverlyActionMenu: View {
             .frame(minWidth: EverlyKitMetrics.minimumTapSize, minHeight: EverlyKitMetrics.minimumTapSize)
             .contentShape(Rectangle())
         }
-        .buttonStyle(EverlyKitPressStyle())
+        .menuOrder(.fixed)
         .accessibilityLabel(Text(LocalizedStringKey(accessibilityLabel), bundle: .main))
-        .scaleEffect(isPresented ? 0.94 : 1)
-        .animation(EverlyKitMotion.control, value: isPresented)
-        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(actions) { item in
-                    Button {
-                        withAnimation(EverlyKitMotion.control) { isPresented = false }
-                        item.action()
-                    } label: {
-                        HStack(spacing: 10) {
-                            if let systemImage = item.systemImage { Image(systemName: systemImage).frame(width: 20) }
-                            Text(LocalizedStringKey(item.title), bundle: .main)
-                            Spacer(minLength: 8)
-                        }
-                        .foregroundStyle(item.isDestructive ? EverlyKitTheme.destructive : EverlyKitTheme.ink)
-                        .padding(.horizontal, 12)
-                        .frame(minWidth: 190, minHeight: 42, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(EverlyKitPressStyle())
-                }
-            }
-            .padding(8)
-            .background(EverlyKitTheme.canvas)
-            // Keep the anchored popover form on compact-width layouts.
-            .presentationCompactAdaptation(.popover)
-        }
+        .accessibilityValue(Text(LocalizedStringKey(labelTitle ?? ""), bundle: .main))
     }
 }
 
@@ -666,12 +682,16 @@ public struct EverlyToggle: View {
             HStack(spacing: 9) {
                 if let title { Text(title).foregroundStyle(EverlyKitTheme.ink) }
                 Capsule()
-                    .fill(isOn ? EverlyKitTheme.blue : EverlyKitTheme.muted.opacity(0.25))
+                    .fill(isOn ? EverlyKitTheme.ribbon : EverlyKitTheme.muted.opacity(0.25))
                     .frame(width: 48, height: 28)
                     .overlay(alignment: isOn ? .trailing : .leading) {
-                        Circle().fill(.white).frame(width: 22, height: 22).padding(3)
+                        Circle()
+                            .fill(EverlyKitTheme.canvas)
+                            .overlay { Circle().strokeBorder(EverlyKitTheme.goldThread.opacity(0.65), lineWidth: 0.7) }
+                            .frame(width: 22, height: 22)
+                            .padding(3)
                     }
-                    .overlay { Capsule().stroke(EverlyKitTheme.border.opacity(0.55), lineWidth: 0.8) }
+                    .overlay { Capsule().stroke(EverlyKitTheme.paperEdge.opacity(0.55), lineWidth: 0.8) }
             }
             .contentShape(Rectangle())
         }
@@ -781,9 +801,9 @@ public struct EverlyTabBar<Item: Hashable>: View {
                         Image(systemName: icon(item)).font(.footnote.weight(.semibold))
                         Text(title(item)).font(.caption2.weight(.semibold)).lineLimit(1)
                     }
-                    .foregroundStyle(selection == item ? EverlyKitTheme.blue : EverlyKitTheme.muted)
+                    .foregroundStyle(selection == item ? EverlyKitTheme.thread : EverlyKitTheme.muted)
                     .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(selection == item ? EverlyKitTheme.blue.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .modifier(EverlySelectedTabChrome(isSelected: selection == item))
                     .scaleEffect(selection == item ? 1.03 : 1)
                 }
                 .buttonStyle(EverlyKitPressStyle())
@@ -791,8 +811,22 @@ public struct EverlyTabBar<Item: Hashable>: View {
             }
         }
         .padding(6)
-        .background(EverlyKitTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EverlyKitTheme.border.opacity(0.7), lineWidth: 0.8) }
+        .modifier(EverlyControlChrome())
+    }
+}
+
+private struct EverlySelectedTabChrome: ViewModifier {
+    let isSelected: Bool
+
+    func body(content: Content) -> some View {
+        content.background {
+            if isSelected {
+                let shape = EverlyControlShape(radius: 8)
+                shape.fill(EverlyKitTheme.surfaceStrong)
+                shape.fill(EverlyStationery.paper(strength: 0.6))
+                shape.strokeBorder(EverlyKitTheme.goldThread.opacity(0.54), lineWidth: 0.65)
+            }
+        }
     }
 }
 
@@ -832,7 +866,7 @@ public struct EverlySegmentedControl<Item: Hashable>: View {
                                 .font(.subheadline.weight(selection == item ? .semibold : .regular))
                                 .foregroundStyle(selection == item ? EverlyKitTheme.ink : EverlyKitTheme.muted)
                                 .frame(maxWidth: .infinity, minHeight: 38)
-                                .background(selection == item ? EverlyKitTheme.surfaceStrong : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .modifier(EverlySelectedTabChrome(isSelected: selection == item))
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(EverlyKitPressStyle())
@@ -859,8 +893,7 @@ public struct EverlySegmentedControl<Item: Hashable>: View {
             // frame would let the control swallow all remaining space inside
             // height-unconstrained containers such as a root VStack.
             .frame(height: 46)
-            .background(EverlyKitTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(EverlyKitTheme.border.opacity(0.7), lineWidth: 0.8) }
+            .modifier(EverlyControlChrome())
             .accessibilityHidden(true)
             .zIndex(1)
             .animation(EverlyKitMotion.selection, value: selection)
@@ -915,8 +948,7 @@ public struct EverlyCalendarPicker: View {
             .animation(EverlyKitMotion.calendar, value: month)
         }
         .padding(14)
-        .background(EverlyKitTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(EverlyKitTheme.border.opacity(0.7), lineWidth: 0.8) }
+        .modifier(EverlyControlChrome())
     }
 
     private func dayCell(_ day: Date) -> some View {
@@ -928,7 +960,7 @@ public struct EverlyCalendarPicker: View {
                 .font(.subheadline.weight(selected ? .bold : .regular))
                 .foregroundStyle(selected ? .white : EverlyKitTheme.ink)
                 .frame(maxWidth: .infinity, minHeight: 36)
-                .background(selected ? EverlyKitTheme.blue : .clear, in: Circle())
+                .background(selected ? EverlyKitTheme.ribbon : .clear, in: Circle())
         }
         .buttonStyle(EverlyKitPressStyle())
         .animation(EverlyKitMotion.selection, value: date)
@@ -949,33 +981,22 @@ public struct EverlyCalendarPicker: View {
     }
 }
 
-/// Lightweight indeterminate progress indicator drawn with rotating arcs.
-public struct EverlyProgressView: View {
-    private let label: String?
-    @State private var rotation: Double = 0
-
-    public init(_ label: String? = nil) { self.label = label }
-
-    public var body: some View {
-        HStack(spacing: 9) {
-            Circle()
-                .trim(from: 0.1, to: 0.78)
-                .stroke(EverlyKitTheme.blue, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                .frame(width: 18, height: 18)
-                .rotationEffect(.degrees(rotation))
-                .onAppear { withAnimation(EverlyKitMotion.progress.repeatForever(autoreverses: false)) { rotation = 360 } }
-            if let label { Text(label).font(.subheadline.weight(.medium)).foregroundStyle(EverlyKitTheme.muted) }
-        }
-    }
+public extension EnvironmentValues {
+    /// Keeps control styling stable when a navigation gesture temporarily blocks input.
+    @Entry var everlySuppressPressFeedback = false
 }
 
 public struct EverlyKitPressStyle: ButtonStyle {
+    @Environment(\.everlySuppressPressFeedback) private var suppressPressFeedback
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .opacity(configuration.isPressed ? 0.72 : 1)
-            .scaleEffect(configuration.isPressed ? 0.985 : 1)
+            .opacity(suppressPressFeedback ? 1 : (isEnabled ? (configuration.isPressed ? 0.72 : 1) : 0.5))
+            .scaleEffect(configuration.isPressed && !reduceMotion && !suppressPressFeedback ? 0.985 : 1)
             .animation(EverlyKitMotion.press, value: configuration.isPressed)
     }
 }
@@ -993,9 +1014,9 @@ public struct EverlyCard<Content: View>: View {
     private let content: Content
 
     public init(
-        fill: Color = EverlyKitTheme.surface,
+        fill: Color = EverlyKitTheme.canvas,
         radius: CGFloat = 18,
-        stroke: Color = Color.white.opacity(0.78),
+        stroke: Color = EverlyKitTheme.paperEdge.opacity(0.55),
         strokeWidth: CGFloat = 1,
         shadowColor: Color? = nil,
         shadowRadius: CGFloat = 12,
@@ -1015,12 +1036,11 @@ public struct EverlyCard<Content: View>: View {
     public var body: some View {
         content
             .padding(padding)
-            .background(
-                RoundedRectangle(cornerRadius: radius, style: .continuous).fill(fill)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .stroke(stroke, lineWidth: strokeWidth)
+            .background {
+                let shape = EverlyStationery.outline(radius: radius)
+                shape.fill(fill)
+                shape.fill(EverlyStationery.paper())
+                shape.strokeBorder(stroke, lineWidth: strokeWidth)
             }
             .shadow(color: shadowColor, radius: shadowRadius, x: 0, y: shadowRadius == 0 ? 0 : 5)
     }
@@ -1035,9 +1055,7 @@ public struct EverlyDivider: View {
     }
 
     public var body: some View {
-        Rectangle()
-            .fill(EverlyKitTheme.ink.opacity(0.12))
-            .frame(height: 0.8)
+        EverlyStitchedRule(color: EverlyKitTheme.goldThread.opacity(0.42))
             .padding(.leading, inset)
     }
 }
@@ -1049,7 +1067,7 @@ public struct EverlyProgressBar: View {
     private let label: String?
     private let tint: Color
 
-    public init(value: Double, total: Double, label: String? = nil, tint: Color = EverlyKitTheme.blue) {
+    public init(value: Double, total: Double, label: String? = nil, tint: Color = EverlyKitTheme.thread) {
         self.value = value
         self.total = max(total, 1)
         self.label = label

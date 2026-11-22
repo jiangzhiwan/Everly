@@ -7,6 +7,7 @@ struct BackupExportView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var password = ""
     @State private var confirmation = ""
+    @State private var savesToFiles = false
 
     var body: some View {
         SettingsPage(title: "加密备份", onBack: { dismiss() }) {
@@ -31,10 +32,15 @@ struct BackupExportView: View {
                 }
                 .accessibilityIdentifier("backup.cancel")
             } else {
-                EverlyButton(role: .prominent, action: begin) {
+                EverlyButton(role: .prominent, action: { begin(savingToFiles: false) }) {
                     Label("导出加密备份", systemImage: "square.and.arrow.up")
                 }
                 .accessibilityIdentifier("backup.export")
+                .disabled(password.isEmpty || confirmation.isEmpty)
+                EverlyButton(action: { begin(savingToFiles: true) }) {
+                    Label("存储到文件", systemImage: "folder")
+                }
+                .accessibilityIdentifier("backup.saveToFiles")
                 .disabled(password.isEmpty || confirmation.isEmpty)
             }
         }
@@ -44,7 +50,11 @@ struct BackupExportView: View {
             get: { viewModel.export },
             set: { if $0 == nil { viewModel.dismissExport() } }
         )) { export in
-            BackupActivitySheet(file: export.url) { viewModel.dismissExport() }
+            if savesToFiles {
+                BackupFilesExportPicker(file: export.url) { viewModel.dismissExport() }
+            } else {
+                BackupActivitySheet(file: export.url) { viewModel.dismissExport() }
+            }
         }
         .alert("无法完成操作", isPresented: Binding(
             get: { viewModel.errorMessage != nil },
@@ -64,9 +74,10 @@ struct BackupExportView: View {
         }
     }
 
-    private func begin() {
+    private func begin(savingToFiles: Bool) {
         viewModel.start(password: password, confirmation: confirmation)
         if viewModel.isExporting {
+            savesToFiles = savingToFiles
             password = ""
             confirmation = ""
         }
@@ -81,6 +92,39 @@ struct BackupExportView: View {
             EverlyProgressBar(value: Double(done), total: Double(total), label: AppLocalization.string("正在加密备份…"))
         default:
             EverlyProgressView(AppLocalization.string("正在加密备份…"))
+        }
+    }
+}
+
+private struct BackupFilesExportPicker: UIViewControllerRepresentable {
+    let file: URL
+    let onFinish: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onFinish: onFinish)
+    }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onFinish: () -> Void
+
+        init(onFinish: @escaping () -> Void) {
+            self.onFinish = onFinish
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            onFinish()
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            onFinish()
         }
     }
 }

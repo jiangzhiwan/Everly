@@ -19,15 +19,26 @@ struct EverlyAccountState: Decodable, Sendable, Equatable {
     struct Subscription: Decodable, Sendable, Equatable {
         let status: String
         let plan: String
+        let billingInterval: EverlyStoreProduct.BillingInterval?
         let periodEnd: Date?
         let cancelAtPeriodEnd: Bool
         let scheduledPlan: String?
 
         enum CodingKeys: String, CodingKey {
             case status, plan
+            case billingInterval = "billing_interval"
             case periodEnd = "period_end"
             case cancelAtPeriodEnd = "cancel_at_period_end"
             case scheduledPlan = "scheduled_plan"
+        }
+
+        var isActive: Bool {
+            plan != SubscriptionTier.free.rawValue && (status == "active" || status == "trialing")
+        }
+
+        func matches(_ product: EverlyStoreProduct) -> Bool {
+            guard isActive, case let .subscription(tier, interval) = product.kind else { return false }
+            return plan == tier.rawValue && billingInterval == interval
         }
     }
 
@@ -111,9 +122,13 @@ struct EverlyStoreProduct: Identifiable, Hashable, Sendable {
         case credits(amount: Int64)
     }
 
-    enum BillingInterval: String, Hashable, Sendable {
+    enum BillingInterval: String, CaseIterable, Decodable, Hashable, Sendable {
         case monthly
         case annual
+
+        var title: String {
+            AppLocalization.string(self == .monthly ? "月付" : "年付")
+        }
     }
 
     let productCode: String
@@ -121,7 +136,12 @@ struct EverlyStoreProduct: Identifiable, Hashable, Sendable {
     let priceCNY: Double
     let displayOrder: Int
 
-    var id: String { productCode }
+    var id: String {
+        if case let .subscription(_, interval) = kind {
+            return "\(productCode):\(interval.rawValue)"
+        }
+        return productCode
+    }
 }
 
 /// One credit statement entry from `get_my_credit_statement()`.
@@ -163,6 +183,7 @@ struct EverlyCreditStatementEntry: Decodable, Identifiable, Sendable, Equatable 
 
 protocol SupabaseAccountServicing: Sendable {
     func accountState(accessToken: String) async throws -> EverlyAccountState
+    func userUID(accessToken: String) async throws -> Int?
     func creditStatement(
         direction: String, limit: Int, before: Date?, accessToken: String
     ) async throws -> [EverlyCreditStatementEntry]
@@ -208,6 +229,11 @@ final class SupabaseAccountService: SupabaseAccountServicing {
     }
 
     // MARK: - SupabaseAccountServicing
+
+    func userUID(accessToken: String) async throws -> Int? {
+        let data = try await rpc("get_my_uid", arguments: [:], accessToken: accessToken)
+        return try JSONDecoder().decode(Int?.self, from: data)
+    }
 
     func accountState(accessToken: String) async throws -> EverlyAccountState {
         let data = try await rpc("get_my_account_state", arguments: [:], accessToken: accessToken)

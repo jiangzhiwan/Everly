@@ -6,18 +6,21 @@ import SwiftUI
 struct EverlyDrawerTransform: Equatable {
     let progress: CGFloat
     let drawerWidth: CGFloat
+    var viewportHeight: CGFloat = 0
 
     var pageScale: CGFloat { 1 - EverlyDrawerMetrics.pageScaleReduction * progress }
     var inverseScale: CGFloat { 1 / max(0.001, pageScale) }
     var pageRotation: Angle { .degrees(-EverlyDrawerMetrics.pageRotationDegrees * Double(progress)) }
     var inverseRotation: Angle { .degrees(EverlyDrawerMetrics.pageRotationDegrees * Double(progress)) }
-    var pageOffset: CGFloat { drawerWidth * progress }
-    var inverseOffset: CGFloat { -drawerWidth * progress }
+    var pageOffset: CGSize {
+        CGSize(width: drawerWidth * 0.90 * progress, height: viewportHeight * 0.15 * progress)
+    }
+    var inverseOffset: CGSize { CGSize(width: -pageOffset.width, height: -pageOffset.height) }
 }
 
 private enum EverlyDrawerMetrics {
-    static let pageScaleReduction: CGFloat = 0.08
-    static let pageRotationDegrees: Double = 5
+    static let pageScaleReduction: CGFloat = 0.25
+    static let pageRotationDegrees: Double = 8
 }
 
 private struct EverlyDrawerTransformKey: EnvironmentKey {
@@ -42,10 +45,23 @@ extension EnvironmentValues {
     }
 }
 
+enum EverlyBackgroundPalette {
+    case standard
+    case mainPage
+
+    var gradient: LinearGradient {
+        switch self {
+        case .standard: EverlyTheme.mobileGradient
+        case .mainPage: EverlyTheme.mainPageGradient
+        }
+    }
+}
+
 /// EverlyAI's light sakura portrait artwork. The canvas derives its height from the
 /// viewport width (2.97:1) so the strokes keep the same pixel positions on
 /// every page, regardless of the page's content height.
 struct EverlyBackground: View {
+    var palette: EverlyBackgroundPalette = .standard
     private let referenceCanvasAspectRatio: CGFloat = 2.97
     private let highlights: [(CGFloat, CGFloat, CGFloat, Double)] = [
         (0.10, 0.20, 3, 0.46), (0.82, 0.24, 2, 0.40), (0.22, 0.43, 4, 0.36),
@@ -59,7 +75,7 @@ struct EverlyBackground: View {
     ]
 
     var body: some View {
-        EverlyTheme.mobileGradient
+        palette.gradient
             .overlay {
                 GeometryReader { proxy in
                     let canvasHeight = proxy.size.width * referenceCanvasAspectRatio
@@ -67,8 +83,8 @@ struct EverlyBackground: View {
                     ZStack {
                         RadialGradient(
                             colors: [
-                                EverlyTheme.pinkDeep.opacity(0.25),
-                                EverlyTheme.pink.opacity(0.14),
+                                EverlyTheme.pinkDeep.opacity(palette == .mainPage ? 0.10 : 0.25),
+                                EverlyTheme.pink.opacity(palette == .mainPage ? 0.06 : 0.14),
                                 .clear
                             ],
                             center: .center,
@@ -80,8 +96,8 @@ struct EverlyBackground: View {
 
                         RadialGradient(
                             colors: [
-                                EverlyTheme.warmGold.opacity(0.30),
-                                EverlyTheme.warmGold.opacity(0.12),
+                                (palette == .mainPage ? EverlyTheme.mainPageGlow : EverlyTheme.warmGold).opacity(0.30),
+                                (palette == .mainPage ? EverlyTheme.mainPageGlow : EverlyTheme.warmGold).opacity(0.12),
                                 .clear
                             ],
                             center: .center,
@@ -160,16 +176,19 @@ struct EverlyBackground: View {
                 }
             }
             .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
-/// The cream-to-coral artwork visible beneath the open drawer.
+/// The warm gray-to-coral artwork visible beneath the open drawer.
 struct EverlyDrawerBackground: View {
     @Environment(\.colorScheme) private var colorScheme
     private let sparkles: [(CGFloat, CGFloat, CGFloat)] = [
-        (0.08, 0.18, 2), (0.24, 0.25, 4), (0.16, 0.42, 2), (0.39, 0.49, 3),
-        (0.10, 0.61, 3), (0.28, 0.69, 5), (0.44, 0.77, 2), (0.19, 0.87, 4),
-        (0.55, 0.31, 2), (0.62, 0.56, 4), (0.49, 0.66, 2), (0.67, 0.89, 3)
+        (0.05, 0.51, 2), (0.28, 0.54, 2), (0.41, 0.51, 2), (0.20, 0.57, 3),
+        (0.10, 0.61, 3), (0.28, 0.66, 3), (0.44, 0.77, 2), (0.19, 0.87, 3),
+        (0.54, 0.58, 2), (0.64, 0.56, 3), (0.49, 0.66, 2), (0.67, 0.89, 3),
+        (0.34, 0.56, 2), (0.61, 0.71, 2), (0.07, 0.78, 3), (0.22, 0.96, 2),
+        (0.71, 0.66, 2), (0.27, 0.72, 2), (0.58, 0.79, 3), (0.33, 0.82, 2)
     ]
     private let glowDots: [(CGFloat, CGFloat, CGFloat, Double)] = [
         (0.14, 0.54, 14, 0.20), (0.31, 0.60, 8, 0.30), (0.49, 0.63, 18, 0.24),
@@ -182,39 +201,32 @@ struct EverlyDrawerBackground: View {
             ZStack {
                 LinearGradient(
                     stops: [
-                        .init(color: colorScheme == .dark ? EverlyTheme.canvas : Color(red: 1.0, green: 0.985, blue: 0.96), location: 0),
-                        .init(color: colorScheme == .dark ? EverlyTheme.surfaceStrong : Color(red: 1.0, green: 0.89, blue: 0.86), location: 0.48),
-                        .init(color: colorScheme == .dark ? EverlyTheme.roseSoft : Color(red: 1.0, green: 0.68, blue: 0.72), location: 1)
+                        .init(color: EverlyTheme.drawerCanvasTop, location: 0),
+                        .init(color: colorScheme == .dark ? EverlyTheme.surfaceStrong : Color(red: 0.90, green: 0.86, blue: 0.80), location: 0.47),
+                        .init(color: colorScheme == .dark ? EverlyTheme.roseSoft : Color(red: 0.91, green: 0.77, blue: 0.76), location: 1)
                     ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
+                    startPoint: .top,
+                    endPoint: .bottom
                 )
                 RadialGradient(
-                    colors: [.white.opacity(colorScheme == .dark ? 0.08 : 0.72), .clear],
-                    center: .center,
+                    colors: [
+                        (colorScheme == .dark ? EverlyTheme.roseSoft : Color(red: 0.89, green: 0.55, blue: 0.53)).opacity(0.65),
+                        .clear
+                    ],
+                    center: UnitPoint(x: 0.56, y: 0.82),
                     startRadius: 0,
-                    endRadius: proxy.size.width * 0.58
+                    endRadius: max(proxy.size.width, proxy.size.height * 0.55)
                 )
-                .frame(width: proxy.size.width * 1.15, height: proxy.size.width * 1.15)
-                .position(x: proxy.size.width * 0.16, y: proxy.size.height * 0.20)
 
                 RoundedRectangle(cornerRadius: 54, style: .continuous)
-                    .fill(.white.opacity(0.07))
+                    .fill(.white.opacity(0.035))
                     .overlay {
                         RoundedRectangle(cornerRadius: 54, style: .continuous)
-                            .stroke(.white.opacity(0.46), lineWidth: 1)
+                            .strokeBorder(.white.opacity(0.42), lineWidth: 1)
                     }
-                    .frame(width: proxy.size.width * 0.92, height: proxy.size.height * 1.02)
-                    .rotationEffect(.degrees(-7))
-                    .offset(x: -proxy.size.width * 0.20, y: proxy.size.height * 0.19)
-
-                LinearGradient(
-                    colors: [.white.opacity(0), .white.opacity(0.18), .white.opacity(0)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                .rotationEffect(.degrees(-8))
-                .offset(x: -proxy.size.width * 0.22)
+                    .frame(width: proxy.size.width * 0.98, height: proxy.size.height * 0.88)
+                    .rotationEffect(.degrees(-16))
+                    .position(x: proxy.size.width * 0.40, y: proxy.size.height * 0.63)
 
                 ForEach(Array(glowDots.enumerated()), id: \.offset) { _, dot in
                     Circle()
@@ -232,14 +244,28 @@ struct EverlyDrawerBackground: View {
                         .shadow(color: .white.opacity(0.82), radius: sparkle.2 * 1.4)
                 }
             }
-            .compositingGroup()
-            // The artwork is static while the drawer progress animates.
-            // Rasterizing it keeps slow drags from re-running ~25 layer
-            // trees (blurs and shadows included) every frame, which showed
-            // up as skipped frames on a mid-range drag.
             .drawingGroup()
         }
         .allowsHitTesting(false)
+    }
+}
+
+struct EverlyDrawerBackplate: View {
+    let viewport: CGSize
+    let pageOffset: CGSize
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 32, style: .continuous)
+
+        shape
+            .fill(.white.opacity(0.20))
+            .overlay { shape.strokeBorder(.white.opacity(0.50), lineWidth: 1) }
+            .frame(width: viewport.width * 0.68, height: viewport.height * 0.65)
+            .rotationEffect(.degrees(-17), anchor: .topLeading)
+            .offset(x: pageOffset.width - viewport.width * 0.19, y: pageOffset.height + viewport.height * 0.09)
+            .frame(width: viewport.width, height: viewport.height, alignment: .topLeading)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -254,6 +280,7 @@ private struct EverlyPageBackgroundModifier: ViewModifier {
     @Environment(\.everlyPageTopInset) private var topInset
     @Environment(\.everlyDrawerTransform) private var transform
     var usesArtwork = true
+    var palette: EverlyBackgroundPalette = .standard
     /// Manually measured keyboard overlap with the content bottom. The page
     /// opts out of system keyboard avoidance entirely because the child-level
     /// `.ignoresSafeArea(.keyboard)` is unreliable for the taller password
@@ -280,11 +307,9 @@ private struct EverlyPageBackgroundModifier: ViewModifier {
             // Use the actual window safe-area height captured by the shell.
             // safeAreaPadding is zero here because the shell is full-screen.
             .padding(.top, topInset)
-            // Probe the natural content bottom before the keyboard padding is
-            // applied; see contentBottomInWindow for why the overlap can't be
-            // derived from the window bottom alone. The probe sits before the
-            // padding, so recomputing the overlap never feeds back into the
-            // measured geometry.
+            .padding(.bottom, keyboardOverlap)
+            // Measure the entire page frame, including the padding. Its bottom
+            // does not shift when the keyboard padding changes.
             .background {
                 GeometryReader { geo in
                     Color.clear.preference(
@@ -294,21 +319,21 @@ private struct EverlyPageBackgroundModifier: ViewModifier {
                 }
             }
             .onPreferenceChange(EverlyContentBottomKey.self) { bottom in
+                guard abs(contentBottomInWindow - bottom) >= 0.5 else { return }
                 contentBottomInWindow = bottom
                 syncKeyboardOverlap(animated: false)
             }
-            .padding(.bottom, keyboardOverlap)
             .background {
                 ZStack {
                     if usesArtwork {
                         // The artwork counteracts the page's 2D drawer transform
                         // so the decorative strokes stay visually stable while the
                         // page translates, rotates and scales during the drawer.
-                        EverlyBackground()
+                        EverlyBackground(palette: palette)
                             .ignoresSafeArea()
-                            .offset(x: transform.inverseOffset)
-                            .rotationEffect(transform.inverseRotation, anchor: .leading)
-                            .scaleEffect(transform.inverseScale, anchor: .leading)
+                            .offset(transform.inverseOffset)
+                            .rotationEffect(transform.inverseRotation, anchor: .topLeading)
+                            .scaleEffect(transform.inverseScale, anchor: .topLeading)
                     } else {
                         Color(uiColor: .systemBackground)
                             .ignoresSafeArea()
@@ -345,20 +370,21 @@ private struct EverlyPageBackgroundModifier: ViewModifier {
     /// edge. Recomputed both when the keyboard frame changes and when the
     /// content's laid-out bottom moves (e.g. a sheet lifting above the
     /// keyboard), so the two edges always meet without a blank band.
+    ///
     private func syncKeyboardOverlap(animated: Bool) {
         let windowBounds = UIApplication.shared.connectedScenes
             .compactMap { ($0 as? UIWindowScene)?.keyWindow }
             .first?.bounds ?? UIScreen.main.bounds
-        let contentBottom = contentBottomInWindow > 0
+        let naturalBottom = contentBottomInWindow > 0
             ? min(contentBottomInWindow, windowBounds.maxY)
             : windowBounds.maxY
         let target: CGFloat
         if let keyboardTop = keyboardTopInWindow {
-            target = max(0, contentBottom - keyboardTop)
+            target = max(0, naturalBottom - keyboardTop)
         } else {
             target = 0
         }
-        guard keyboardOverlap != target else { return }
+        guard target == 0 ? keyboardOverlap != 0 : abs(keyboardOverlap - target) >= 0.5 else { return }
         if animated {
             withTransaction(transaction(duration: keyboardAnimationDuration)) { keyboardOverlap = target }
         } else {
@@ -366,7 +392,7 @@ private struct EverlyPageBackgroundModifier: ViewModifier {
             t.animation = nil
             withTransaction(t) { keyboardOverlap = target }
         }
-        Self.probe("overlap=\(target) contentBottom=\(contentBottom) keyboardTop=\(keyboardTopInWindow.map(String.init(describing:)) ?? "hidden")")
+        Self.probe("overlap=\(target) naturalBottom=\(naturalBottom) keyboardTop=\(keyboardTopInWindow.map(String.init(describing:)) ?? "hidden")")
     }
 
     private func transaction(duration: Double) -> Transaction {
@@ -419,8 +445,8 @@ extension EnvironmentValues {
 }
 
 extension View {
-    func everlyPageBackground(usesArtwork: Bool = true) -> some View {
-        modifier(EverlyPageBackgroundModifier(usesArtwork: usesArtwork))
+    func everlyPageBackground(usesArtwork: Bool = true, palette: EverlyBackgroundPalette = .standard) -> some View {
+        modifier(EverlyPageBackgroundModifier(usesArtwork: usesArtwork, palette: palette))
     }
 
     func everlyMainPageBackground() -> some View {

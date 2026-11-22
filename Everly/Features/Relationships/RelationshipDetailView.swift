@@ -163,10 +163,11 @@ struct RelationshipDetailView: View {
         }
         .padding(.vertical, 22)
         .frame(maxWidth: .infinity)
-        .background(EverlyTheme.surfaceStrong, in: RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous)
-                .stroke(person.avatarStyle.tint.opacity(0.18), lineWidth: 0.8)
+        .everlySurface(tint: person.avatarStyle.background, radius: 17)
+        .overlay(alignment: .topTrailing) {
+            EverlyFloralCorner()
+                .frame(width: 43, height: 43)
+                .padding(9)
         }
     }
 
@@ -318,7 +319,7 @@ struct RelationshipDetailView: View {
                             }
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(EverlyKitPressStyle())
                         .accessibilityIdentifier("relationship.experience.\(experience.id)")
                     }
                 }

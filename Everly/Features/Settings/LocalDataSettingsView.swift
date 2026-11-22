@@ -50,7 +50,7 @@ struct LocalDataSettingsView: View {
             if viewModel.isClearing {
                 EverlyProgressView("正在清理…")
                     .padding(16)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                    .everlySurface(radius: 12)
             }
         }
         .alert(item: $confirmation) { item in
@@ -99,19 +99,25 @@ struct LocalDataSettingsView: View {
 
     private var resourceSection: some View {
         SettingsSection(title: "模型用量", detail: "按 UTC 日统计") {
-            EverlyLabeledRow(title: "聊天请求", value: viewModel.tally(.chatRequest))
-                .accessibilityIdentifier("localData.chatRequests")
+            usageRow("聊天请求", value: viewModel.tally(.chatRequest), identifier: "localData.chatRequests")
             EverlyLabeledRow(title: "生成图片", value: viewModel.tally(.imageGeneration, media: true))
             EverlyLabeledRow(title: "转写音频", value: viewModel.tally(.speechRecognition, media: true))
             EverlyLabeledRow(title: "合成音频", value: viewModel.tally(.speechSynthesis, media: true))
             EverlyLabeledRow(title: "启动自动任务", value: viewModel.tally(.automaticTask))
-            EverlyLabeledRow(title: "已报告的输入 Token", value: viewModel.tokenTally(input: true))
-                .accessibilityIdentifier("localData.inputTokens")
+            usageRow("已报告的输入 Token", value: viewModel.tokenTally(input: true), identifier: "localData.inputTokens")
             EverlyLabeledRow(title: "已报告的输出 Token", value: viewModel.tokenTally(input: false))
             Text("Token 数取自供应商响应。未报告时显示短横线。")
                 .font(.footnote)
                 .foregroundStyle(EverlyTheme.textSecondary)
         }
+    }
+
+    private func usageRow(_ title: String, value: String, identifier: String) -> some View {
+        EverlyLabeledRow(title: title, value: value)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(LocalizedStringKey(title)))
+            .accessibilityValue(Text(value))
+            .accessibilityIdentifier(identifier)
     }
 
     private var categorySection: some View {

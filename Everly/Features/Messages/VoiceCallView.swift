@@ -9,8 +9,13 @@ struct VoiceCallView: View {
         ScrollView {
             VStack(spacing: 22) {
                 Image(systemName: "phone.circle")
-                    .font(.system(size: 60))
-                    .foregroundStyle(EverlyTheme.blue)
+                    .font(.system(size: 45, weight: .light))
+                    .foregroundStyle(EverlyTheme.textPrimary)
+                    .frame(width: 86, height: 76)
+                    .everlySurface(tint: EverlyTheme.blueSoft, radius: 22)
+                    .overlay(alignment: .bottomTrailing) {
+                        EverlyFloralCorner().frame(width: 24, height: 24).padding(3)
+                    }
                     .accessibilityHidden(true)
                 Text(title)
                     .font(.title2.weight(.semibold))
@@ -39,6 +44,8 @@ struct VoiceCallView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(EverlyMetrics.pagePadding)
+            .everlySurface(tint: EverlyTheme.blueSoft, radius: 20)
+            .padding(.horizontal, EverlyMetrics.pagePadding)
             .padding(.vertical, 54)
         }
         .everlyPageBackground()

@@ -67,6 +67,7 @@ struct ChatExcerptSheet: View {
                 .padding(.bottom, EverlyMetrics.scrollBottomPadding)
             }
             .scrollDismissesKeyboard(.interactively)
+            .everlyPageBackground()
             .navigationTitle("转发文字摘录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

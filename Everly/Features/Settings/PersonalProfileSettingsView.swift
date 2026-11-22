@@ -124,7 +124,7 @@ struct PersonalProfileSettingsView: View {
                 if isLoadingPhoto {
                     Circle()
                         .fill(Color.black.opacity(0.3))
-                        .overlay { EverlyProgressView().tint(.white) }
+                        .overlay { EverlyProgressView(onDarkBackground: true) }
                 }
             }
 

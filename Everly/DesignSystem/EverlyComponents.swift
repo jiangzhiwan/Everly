@@ -9,15 +9,10 @@ struct EverlyBrandMark: View {
     var size: CGFloat = 36
 
     var body: some View {
-        Image(systemName: "heart.fill")
-            .font(.system(size: size * 0.52, weight: .semibold))
-            .foregroundStyle(EverlyTheme.rose)
+        EverlySilkHeart()
+            .frame(width: size * 0.77, height: size * 0.50)
             .frame(width: size, height: size)
-            .background(EverlyTheme.roseSoft, in: RoundedRectangle(cornerRadius: EverlyMetrics.controlRadius, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: EverlyMetrics.controlRadius, style: .continuous)
-                    .stroke(EverlyTheme.rose.opacity(0.18), lineWidth: 0.7)
-            }
+            .everlySurface(tint: EverlyTheme.roseSoft, radius: 8)
             .accessibilityHidden(true)
     }
 }
@@ -64,17 +59,20 @@ struct EverlySearchField: View {
 struct EverlyScreen<Content: View, Trailing: View>: View {
     let title: String
     let openSidebar: () -> Void
+    private let backgroundPalette: EverlyBackgroundPalette
     private let trailing: Trailing
     private let content: Content
 
     init(
         title: String,
         openSidebar: @escaping () -> Void,
+        backgroundPalette: EverlyBackgroundPalette = .standard,
         @ViewBuilder trailing: () -> Trailing,
         @ViewBuilder content: () -> Content
     ) {
         self.title = title
         self.openSidebar = openSidebar
+        self.backgroundPalette = backgroundPalette
         self.trailing = trailing()
         self.content = content()
     }
@@ -92,18 +90,31 @@ struct EverlyScreen<Content: View, Trailing: View>: View {
             }
             .padding(.horizontal, 6)
             .frame(height: EverlyMetrics.topBarHeight)
+            // Keep the menu button's accessibility frame inside the header
+            // when the surrounding page artwork is transformed.
+            .accessibilityElement(children: .contain)
+            .overlay(alignment: .bottom) {
+                EverlyStitchedRule(ornament: true)
+                    .opacity(0.52)
+                    .padding(.horizontal, EverlyMetrics.pagePadding)
+            }
 
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .everlyPageBackground()
+        .everlyPageBackground(palette: backgroundPalette)
         .toolbar(.hidden, for: .navigationBar)
     }
 }
 
 extension EverlyScreen where Trailing == EmptyView {
-    init(title: String, openSidebar: @escaping () -> Void, @ViewBuilder content: () -> Content) {
-        self.init(title: title, openSidebar: openSidebar, trailing: { EmptyView() }, content: content)
+    init(
+        title: String,
+        openSidebar: @escaping () -> Void,
+        backgroundPalette: EverlyBackgroundPalette = .standard,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.init(title: title, openSidebar: openSidebar, backgroundPalette: backgroundPalette, trailing: { EmptyView() }, content: content)
     }
 }
 
@@ -112,7 +123,8 @@ struct EverlySectionHeader: View {
     var detail: String?
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
+        HStack(spacing: 7) {
+            EverlySilkHeart().frame(width: 23, height: 12)
             Text(LocalizedStringKey(title))
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(EverlyTheme.textPrimary)
@@ -166,8 +178,14 @@ struct EverlyEmptyState: View {
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 34, weight: .medium))
-                .foregroundStyle(EverlyTheme.blue)
+                .font(.system(size: 27, weight: .light))
+                .foregroundStyle(EverlyKitTheme.thread)
+                .frame(width: 60, height: 54)
+                .everlySurface(tint: EverlyTheme.roseSoft, radius: 15)
+                .overlay(alignment: .topTrailing) {
+                    EverlyFloralCorner().frame(width: 24, height: 24).offset(x: 11, y: -8)
+                }
+                .accessibilityHidden(true)
             Text(LocalizedStringKey(title))
                 .font(.headline)
                 .foregroundStyle(EverlyTheme.textPrimary)
@@ -178,25 +196,17 @@ struct EverlyEmptyState: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity)
-    }
-}
-
-private struct EverlySurfaceModifier: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .background(EverlyTheme.surface, in: RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous)
-                    .stroke(EverlyTheme.border.opacity(0.72), lineWidth: 0.7)
-            }
+        .background(alignment: .bottomLeading) {
+            EverlyFloralCorner()
+                .frame(width: 42, height: 42)
+                .rotationEffect(.degrees(180))
+                .opacity(0.44)
+                .padding(8)
+        }
     }
 }
 
 extension View {
-    func everlySurface() -> some View {
-        modifier(EverlySurfaceModifier())
-    }
-
     /// Ends editing when a form surface receives a tap outside its active field.
     func dismissKeyboardOnTap() -> some View {
         // A regular gesture lets controls such as TextField keep their own tap

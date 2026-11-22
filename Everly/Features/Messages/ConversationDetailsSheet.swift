@@ -329,7 +329,7 @@ private struct GroupConversationSettingsSheet: View {
                 }
                 ToolbarItem(placement: .bottomBar) {
                     EverlyPressable(action: {
-                        withAnimation {
+                        withAnimation(EverlyKitMotion.control) {
                             editMode = editMode == .active ? .inactive : .active
                         }
                     }) {

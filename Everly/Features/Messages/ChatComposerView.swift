@@ -1,3 +1,4 @@
+import EverlyKit
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -36,6 +37,7 @@ struct ChatComposerView: View {
     @State private var pendingImages: [PendingChatImage] = []
     @State private var pendingDocuments: [PendingChatDocument] = []
     @State private var isPreparingImages = false
+    @State private var cameraAccessTask: Task<Void, Never>?
     @State private var documentPreparationTask: Task<Void, Never>?
     @State private var isShowingPhotoPicker = false
     @State private var isShowingFilePicker = false
@@ -91,7 +93,10 @@ struct ChatComposerView: View {
                 pendingImages.removeAll()
             }
         }
-        .onDisappear { documentPreparationTask?.cancel() }
+        .onDisappear {
+            documentPreparationTask?.cancel()
+            cameraAccessTask?.cancel()
+        }
         .alert("无法添加附件", isPresented: mediaErrorBinding) {
             Button("好") { mediaError = nil }
         } message: {
@@ -121,16 +126,20 @@ struct ChatComposerView: View {
         }
         .padding(.horizontal, ChatComposerMetrics.inputHorizontalPadding)
         .padding(.vertical, ChatComposerMetrics.inputVerticalPadding)
-        .background(
-            EverlyTheme.surface.opacity(0.96),
-            in: RoundedRectangle(cornerRadius: ChatComposerMetrics.inputCornerRadius, style: .continuous)
+        .everlySurface(
+            tint: EverlyTheme.roseSoft,
+            radius: ChatComposerMetrics.inputCornerRadius,
+            edge: inputBorderColor
         )
-        .overlay {
-            RoundedRectangle(cornerRadius: ChatComposerMetrics.inputCornerRadius, style: .continuous)
-                .stroke(inputBorderColor, lineWidth: isFocused || canSend ? 1.35 : 0.8)
+        .overlay(alignment: .top) {
+            if isFocused {
+                EverlySilkHeart(tint: EverlyKitTheme.goldThread)
+                    .frame(width: 21, height: 10)
+                    .offset(y: -5)
+            }
         }
         .shadow(
-            color: EverlyTheme.blue.opacity(inputGlowOpacity),
+            color: EverlyKitTheme.goldThread.opacity(inputGlowOpacity),
             radius: isFocused ? ChatComposerMetrics.inputGlowRadius : 4
         )
         .animation(EverlyKitMotion.control, value: isFocused)
@@ -347,7 +356,7 @@ struct ChatComposerView: View {
 
     private var sendTint: Color {
         if canStop { return EverlyTheme.destructive }
-        return canSend ? EverlyTheme.blue : EverlyTheme.textSecondary.opacity(0.42)
+        return canSend ? EverlyKitTheme.thread : EverlyTheme.textSecondary.opacity(0.42)
     }
 
     private var sendAccessibilityLabel: String {
@@ -356,9 +365,9 @@ struct ChatComposerView: View {
     }
 
     private var inputBorderColor: Color {
-        if isFocused { return EverlyTheme.blue.opacity(0.96) }
-        if canSend { return EverlyTheme.blue.opacity(0.78) }
-        return EverlyTheme.border.opacity(0.86)
+        if isFocused { return EverlyKitTheme.goldThread }
+        if canSend { return EverlyKitTheme.paperEdge }
+        return EverlyKitTheme.paperEdge.opacity(0.53)
     }
 
     private var inputGlowOpacity: Double {
@@ -423,9 +432,17 @@ struct ChatComposerView: View {
     }
 
     private func requestCamera() {
-        Task {
-            if await onRequestCameraAccess() == .granted {
+        cameraAccessTask?.cancel()
+        cameraAccessTask = Task {
+            let result = await onRequestCameraAccess()
+            guard !Task.isCancelled else { return }
+            switch result {
+            case .granted:
                 isShowingCamera = true
+            case .unavailable:
+                mediaError = AppLocalization.string("此设备没有可用的相机。")
+            case .denied:
+                mediaError = AppLocalization.string("相机权限未开启，请在系统设置中允许访问。")
             }
         }
     }

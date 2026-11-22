@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ProfileFeatureView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var viewModel: AppShellViewModel
     @Environment(\.everlyBackGestureProgress) private var backProgress
     @Environment(\.everlyBackGestureWidth) private var backWidth
@@ -11,9 +12,8 @@ struct ProfileFeatureView: View {
             profileRoot
                 .id("profile-root")
                 .offset(x: rootOffset)
-                .allowsHitTesting(viewModel.profilePath.isEmpty || outerBackProgress >= 0.999)
-                .accessibilityHidden(!viewModel.profilePath.isEmpty && outerBackProgress < 0.999)
-                .accessibilityElement(children: viewModel.profilePath.isEmpty ? .contain : .ignore)
+                .allowsHitTesting(viewModel.profilePath.isEmpty)
+                .accessibilityHidden(!viewModel.profilePath.isEmpty)
                 .zIndex(0)
 
             if let route = viewModel.profilePath.last {
@@ -24,6 +24,7 @@ struct ProfileFeatureView: View {
                     .zIndex(1)
             }
         }
+        .animation(reduceMotion ? nil : EverlyKitMotion.page, value: viewModel.profilePath)
         .task(id: viewModel.profileFeature.profile.avatarPath) {
             await viewModel.profileFeature.loadAvatarData()
         }
@@ -79,7 +80,6 @@ struct ProfileFeatureView: View {
             onClearLocalData: viewModel.clearLocalData,
             onDeleteModelConfigurations: viewModel.deleteAllModelConfigurations,
             onProfileSaved: viewModel.profileDidChange,
-            onCloudLoggedOut: { viewModel.openCloudAccount() },
             onBack: viewModel.popProfileRoute
         )
     }
@@ -113,11 +113,7 @@ struct ProfileFeatureView: View {
             .accessibilityIdentifier("profile.personalProfile")
         }
         .padding(14)
-        .background(EverlyTheme.surfaceStrong, in: RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous)
-                .stroke(EverlyTheme.rose.opacity(0.18), lineWidth: 0.8)
-        }
+        .everlySurface(tint: EverlyTheme.roseSoft, radius: 14)
     }
 
     private var profileSubtitle: String {
@@ -191,7 +187,7 @@ struct ProfileFeatureView: View {
     /// Cloud account entry: login prompt when signed out, tier + credits when
     /// signed in.
     private var cloudAccountCard: some View {
-        Button(action: viewModel.openCloudAccount) {
+        Button(action: { viewModel.openProfileRoute(.cloudAccount) }) {
             HStack(spacing: 12) {
                 Image(systemName: viewModel.accountSession.isAuthenticated ? "crown.fill" : "person.crop.circle.badge.plus")
                     .font(.system(size: 22, weight: .semibold))
@@ -215,13 +211,9 @@ struct ProfileFeatureView: View {
                     .foregroundStyle(EverlyTheme.textSecondary)
             }
             .padding(14)
-            .background(EverlyTheme.surfaceStrong, in: RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous)
-                    .stroke(EverlyTheme.violet.opacity(0.16), lineWidth: 0.8)
-            }
+            .everlySurface(tint: EverlyTheme.roseSoft, radius: 14)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(EverlyKitPressStyle())
         .accessibilityIdentifier("profile.cloudAccount")
     }
 

@@ -3,9 +3,9 @@ import SwiftUI
 /// Account page shown from the profile area when signed in: identity,
 /// credits, subscription, store and statement.
 struct CloudAccountView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var store: AccountSessionStore
     let onBack: () -> Void
-    let onLoggedOut: () -> Void
 
     @State private var statement: [EverlyCreditStatementEntry] = []
     @State private var isLoadingStatement = false
@@ -35,14 +35,21 @@ struct CloudAccountView: View {
                 title: { $0.title }
             )
 
-            switch section {
-            case .overview:
-                overviewSection
-            case .store:
-                StoreSectionView(store: store)
-            case .statement:
-                statementSection
+            ZStack {
+                Group {
+                    switch section {
+                    case .overview:
+                        overviewSection
+                    case .store:
+                        StoreSectionView(store: store)
+                    case .statement:
+                        statementSection
+                    }
+                }
+                .id(section)
+                .transition(.opacity)
             }
+            .animation(reduceMotion ? nil : EverlyKitMotion.page, value: section)
         }
         .task(id: section) {
             guard section == .statement, statement.isEmpty, !isLoadingStatement else { return }
@@ -76,11 +83,18 @@ struct CloudAccountView: View {
             Text(store.userEmail ?? "")
                 .font(.caption)
                 .foregroundStyle(EverlyTheme.textSecondary)
+            if let uid = store.userUID {
+                Text(verbatim: "UID \(uid)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(EverlyTheme.textSecondary)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("cloudAccount.uid")
+            }
             tierBadge
         }
         .frame(maxWidth: .infinity)
         .padding(18)
-        .background(EverlyTheme.surfaceStrong, in: RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous))
+        .everlySurface(tint: EverlyTheme.roseSoft, radius: 14)
     }
 
     private var avatarShortName: String {
@@ -122,8 +136,10 @@ struct CloudAccountView: View {
                     .font(.title2.weight(.bold))
                     .foregroundStyle(EverlyTheme.rose)
             }
-            if let subscription = store.accountState?.subscription,
-               subscription.status == "active" || subscription.status == "trialing" {
+            if let subscription = store.accountState?.subscription, subscription.isActive {
+                if let interval = subscription.billingInterval {
+                    limitRow(AppLocalization.string("订阅周期"), value: interval.title)
+                }
                 HStack {
                     Text(AppLocalization.string("订阅到期"))
                         .font(.caption)
@@ -138,7 +154,7 @@ struct CloudAccountView: View {
             }
         }
         .padding(16)
-        .background(EverlyTheme.surface, in: RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous))
+        .everlySurface()
     }
 
     private var limitsCard: some View {
@@ -168,7 +184,7 @@ struct CloudAccountView: View {
             }
         }
         .padding(16)
-        .background(EverlyTheme.surface, in: RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous))
+        .everlySurface()
     }
 
     private func limitRow(_ title: String, value: String) -> some View {
@@ -206,16 +222,15 @@ struct CloudAccountView: View {
 
             EverlyButton(role: .destructive) {
                 store.logout()
-                onLoggedOut()
             } label: {
                 Text("退出登录")
             }
             .disabled(store.isCloudBusy)
 
-            AccountDeletionButton(store: store, onDeleted: onLoggedOut)
+            AccountDeletionButton(store: store)
         }
         .padding(16)
-        .background(EverlyTheme.surface, in: RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous))
+        .everlySurface()
     }
 
     // MARK: - Statement
@@ -248,7 +263,7 @@ struct CloudAccountView: View {
                             .foregroundStyle(entry.amount > 0 ? EverlyTheme.mint : EverlyTheme.rose)
                     }
                     .padding(12)
-                    .background(EverlyTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .everlySurface(radius: 12)
                 }
             }
         }
@@ -306,37 +321,18 @@ private struct StoreSectionView: View {
                     .frame(maxWidth: .infinity)
             }
 
-            subscriptionGroup
+            StoreSubscriptionSection(
+                products: Self.subscriptionProducts,
+                subscription: store.accountState?.subscription,
+                isBusy: store.isCloudBusy,
+                onBuy: buy
+            )
             creditsGroup
-            if isSubscriptionActive {
+            if store.accountState?.subscription.isActive == true {
                 cancelRenewalButton
             }
             simulationNotice
         }
-    }
-
-    private var isSubscriptionActive: Bool {
-        guard let subscription = store.accountState?.subscription else { return false }
-        return subscription.status == "active" || subscription.status == "trialing"
-    }
-
-    private var subscriptionGroup: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(AppLocalization.string("订阅（模拟支付）"), systemImage: "crown")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(EverlyTheme.textPrimary)
-
-            productRail(Self.subscriptionProducts) { product in
-                StoreProductCard(
-                    product: product,
-                    isCurrentTier: isCurrentTier(product),
-                    isBusy: store.isCloudBusy,
-                    onBuy: { buy(product) }
-                )
-            }
-        }
-        .padding(16)
-        .background(EverlyTheme.surface, in: RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous))
     }
 
     private var creditsGroup: some View {
@@ -346,16 +342,15 @@ private struct StoreSectionView: View {
                 .foregroundStyle(EverlyTheme.textPrimary)
 
             productRail(Self.creditPacks) { product in
-                StoreProductCard(
+                CreditPackCard(
                     product: product,
-                    isCurrentTier: false,
                     isBusy: store.isCloudBusy,
                     onBuy: { buy(product) }
                 )
             }
         }
         .padding(16)
-        .background(EverlyTheme.surface, in: RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous))
+        .everlySurface()
     }
 
     /// Products render as boxed cards in a horizontally scrollable rail so the
@@ -392,11 +387,6 @@ private struct StoreSectionView: View {
             .frame(maxWidth: .infinity)
     }
 
-    private func isCurrentTier(_ product: EverlyStoreProduct) -> Bool {
-        guard case .subscription(let tier, _) = product.kind else { return false }
-        return store.effectiveTier == tier && isSubscriptionActive
-    }
-
     private func buy(_ product: EverlyStoreProduct) {
         let interval: String?
         if case .subscription(_, let billingInterval) = product.kind {
@@ -410,11 +400,8 @@ private struct StoreSectionView: View {
     }
 }
 
-/// Boxed store card: name and perks on top, price button pinned to the bottom,
-/// fixed size so a rail of cards stays aligned.
-private struct StoreProductCard: View {
+private struct CreditPackCard: View {
     let product: EverlyStoreProduct
-    let isCurrentTier: Bool
     let isBusy: Bool
     let onBuy: () -> Void
 
@@ -423,60 +410,26 @@ private struct StoreProductCard: View {
             Text(title)
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(EverlyTheme.textPrimary)
-            Text(subtitle)
+            Text(AppLocalization.string("永久有效"))
                 .font(.caption2)
                 .foregroundStyle(EverlyTheme.textSecondary)
                 .lineLimit(3)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 10)
-            if isCurrentTier {
-                Text(AppLocalization.string("当前"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(EverlyTheme.mint)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
-                    .background(EverlyTheme.mint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            } else {
-                EverlyButton(role: .prominent, action: onBuy) {
-                    Text("¥\(formatPrice)")
-                }
-                .disabled(isBusy)
+            EverlyButton(role: .prominent, action: onBuy) {
+                Text("¥\(formatPrice)")
             }
+            .disabled(isBusy)
         }
         .padding(12)
         .frame(width: 150, height: 136, alignment: .topLeading)
-        .background(EverlyTheme.surfaceStrong.opacity(0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(EverlyTheme.border.opacity(0.5), lineWidth: 0.8)
-        }
+        .everlySurface(radius: 14)
     }
 
     private var title: String {
-        switch product.kind {
-        case .subscription(let tier, let interval):
-            let intervalText = interval == .monthly
-                ? AppLocalization.string("月付")
-                : AppLocalization.string("年付")
-            return "\(tier.displayName) · \(intervalText)"
-        case .credits(let amount):
-            return AppLocalization.format("%d 积分", amount)
-        }
-    }
-
-    private var subtitle: String {
-        switch product.kind {
-        case .subscription(let tier, _):
-            switch tier {
-            case .free: return ""
-            case .base: return AppLocalization.string("10 角色 · 每月 200 积分")
-            case .pro: return AppLocalization.string("23 角色 · 大文件解析 · 每月 500 积分")
-            case .ultra: return AppLocalization.string("不限角色 · 全功能 · 每月 1200 积分")
-            }
-        case .credits:
-            return AppLocalization.string("永久有效")
-        }
+        guard case .credits(let amount) = product.kind else { return product.productCode }
+        return AppLocalization.format("%d 积分", amount)
     }
 
     private var formatPrice: String {
@@ -490,8 +443,6 @@ private struct StoreProductCard: View {
 
 private struct AccountDeletionButton: View {
     @ObservedObject var store: AccountSessionStore
-    let onDeleted: () -> Void
-
     @State private var isPresented = false
     @State private var confirmEmail = ""
 
@@ -510,7 +461,6 @@ private struct AccountDeletionButton: View {
                 confirmEmail: $confirmEmail,
                 onDeleted: {
                     isPresented = false
-                    onDeleted()
                 },
                 onCancel: { isPresented = false }
             )

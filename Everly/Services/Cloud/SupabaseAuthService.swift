@@ -146,10 +146,30 @@ struct SupabaseSignUpResponse: Decodable, Sendable {
     }
 }
 
+enum PasswordLoginIdentifier: Equatable {
+    case email(String)
+    case uid(String)
+
+    init?(_ input: String) {
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digits = value.utf8
+        if digits.count == 7, let first = digits.first, first >= 49, first <= 57,
+           digits.allSatisfy({ (48...57).contains($0) }) {
+            self = .uid(value)
+        } else {
+            let parts = value.split(separator: "@", omittingEmptySubsequences: false)
+            guard parts.count == 2, parts.allSatisfy({ !$0.isEmpty }),
+                  !value.contains(where: \.isWhitespace) else { return nil }
+            self = .email(value.lowercased())
+        }
+    }
+}
+
 /// Every auth call the login layer depends on. `SupabaseAuthService` is the
 /// live implementation; tests inject a mock.
 protocol SupabaseAuthServicing: Sendable {
     func login(email: String, password: String) async throws -> SupabaseAuthSession
+    func login(uid: String, password: String) async throws -> SupabaseAuthSession
     func loginWithOTP(email: String, code: String) async throws -> SupabaseAuthSession
     func sendOTP(email: String) async throws
     func register(email: String, password: String) async throws -> SupabaseSignUpResponse
@@ -226,6 +246,17 @@ final class SupabaseAuthService: SupabaseAuthServicing {
             queryItems: [URLQueryItem(name: "grant_type", value: "password")],
             body: try JSONSerialization.data(withJSONObject: ["email": Self.normalizeEmail(email), "password": password])
         )
+        guard result.succeeded else { throw decodeError(result) }
+        return try decodeSession(result.data)
+    }
+
+    func login(uid: String, password: String) async throws -> SupabaseAuthSession {
+        var request = URLRequest(url: SupabaseConfiguration.functionURL("uid-login"))
+        request.httpMethod = "POST"
+        request.setValue(SupabaseConfiguration.anonKey, forHTTPHeaderField: "apikey")
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["uid": uid, "password": password])
+        let result = try await transport.send(request)
         guard result.succeeded else { throw decodeError(result) }
         return try decodeSession(result.data)
     }

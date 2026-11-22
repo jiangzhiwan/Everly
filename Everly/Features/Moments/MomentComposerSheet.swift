@@ -69,7 +69,7 @@ struct MomentComposerSheet: View {
                 if isBusy {
                     EverlyProgressView("正在发布")
                         .padding(16)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                        .everlySurface(radius: 12)
                         .accessibilityLabel("正在发布")
                 }
             }

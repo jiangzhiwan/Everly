@@ -1,3 +1,4 @@
+import EverlyKit
 import SwiftUI
 
 struct SettingsPage<Content: View, Trailing: View>: View {
@@ -30,6 +31,11 @@ struct SettingsPage<Content: View, Trailing: View>: View {
             }
             .padding(.horizontal, 6)
             .frame(height: EverlyMetrics.topBarHeight)
+            .overlay(alignment: .bottom) {
+                EverlyStitchedRule(ornament: true)
+                    .opacity(0.52)
+                    .padding(.horizontal, EverlyMetrics.pagePadding)
+            }
 
             ScrollView {
                 VStack(spacing: EverlyMetrics.sectionSpacing) {

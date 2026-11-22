@@ -187,8 +187,7 @@ struct FullScreenChatImageView: View {
             }
             .foregroundStyle(.white)
         } else {
-            EverlyProgressView()
-                .tint(.white)
+            EverlyProgressView(onDarkBackground: true)
         }
     }
 

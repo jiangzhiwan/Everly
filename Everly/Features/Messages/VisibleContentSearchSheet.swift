@@ -26,7 +26,16 @@ struct VisibleContentSearchSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                EverlyButton(role: .quiet, action: dismiss.callAsFunction) { Text("关闭") }
+                Text("搜索聊天内容")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+            }
+            .frame(minHeight: EverlyMetrics.topBarHeight)
+
             ScrollView {
                 VStack(alignment: .leading, spacing: EverlyMetrics.sectionSpacing) {
                     criteriaCard
@@ -36,14 +45,6 @@ struct VisibleContentSearchSheet: View {
                 .padding(.bottom, EverlyMetrics.scrollBottomPadding)
             }
             .scrollDismissesKeyboard(.interactively)
-            .everlyPageBackground()
-            .navigationTitle("搜索聊天内容")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭", action: dismiss.callAsFunction)
-                }
-            }
             .sheet(item: $selection) { item in
                 VisibleSearchDetail(
                     item: item,
@@ -55,6 +56,9 @@ struct VisibleContentSearchSheet: View {
             .alert("搜索结果已失效", isPresented: $unavailable) {
                 Button("好", role: .cancel) { }
             }
+        }
+        .background {
+            EverlyBackground().ignoresSafeArea()
         }
         .task(id: request) {
             guard let request, scenePhase == .active else { return }

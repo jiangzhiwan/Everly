@@ -3,9 +3,9 @@ import SwiftUI
 /// Entry point for the whole login flow: password login, code login,
 /// registration with email confirmation, and password reset.
 struct CloudLoginView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var mode: LoginMode = .password
     @ObservedObject var store: AccountSessionStore
-    let onFinished: () -> Void
 
     enum LoginMode: String, CaseIterable, Identifiable {
         case password
@@ -26,64 +26,69 @@ struct CloudLoginView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            EverlySegmentedControl(
-                selection: $mode,
-                items: [LoginMode.password, .code],
-                title: { $0.title }
-            )
-            .disabled(store.isCloudBusy)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 18)
+        // Let SwiftUI size one scroll viewport to the system keyboard,
+        // including AutoFill. Only the artwork extends into the safe area.
+        ScrollView {
+            VStack(spacing: 0) {
+                header
+                EverlySegmentedControl(
+                    selection: Binding(get: { mode }, set: selectMode),
+                    items: [LoginMode.password, .code],
+                    title: { $0.title }
+                )
+                .disabled(store.isCloudBusy)
+                .frame(maxWidth: 460)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 18)
 
-            // Scrollable so the measured keyboard-overlap padding never clips
-            // the form on short screens, and so dragging collapses the keyboard.
-            ScrollView {
-                VStack(spacing: 0) {
-                    switch mode {
-                    case .password:
-                        PasswordLoginForm(
-                            store: store, onFinished: onFinished,
-                            switchToReset: { changeMode(to: .reset) },
-                            switchToRegister: { changeMode(to: .register) }
-                        )
-                    case .code:
-                        CodeLoginForm(
-                            store: store, onFinished: onFinished,
-                            switchToRegister: { changeMode(to: .register) }
-                        )
-                    case .register:
-                        RegisterForm(
-                            store: store, onFinished: onFinished,
-                            switchToLogin: { changeMode(to: .password) }
-                        )
-                    case .reset:
-                        ResetPasswordForm(
-                            store: store, onFinished: onFinished,
-                            switchToLogin: { changeMode(to: .password) }
-                        )
-                    }
+                ZStack {
+                    form
+                        .id(mode)
+                        .transition(.opacity)
                 }
-                .frame(maxWidth: .infinity, minHeight: 0)
-                .padding(.bottom, 24)
+                .animation(reduceMotion ? nil : EverlyKitMotion.page, value: mode)
             }
-            .scrollDismissesKeyboard(.interactively)
-            .scrollIndicators(.hidden)
+            .padding(.bottom, 24)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Tapping any blank surface resigns the active field so the keyboard
-        // always collapses on an explicit blur, not just on scroll.
+        .scrollDismissesKeyboard(.interactively)
+        .scrollIndicators(.hidden)
         .dismissKeyboardOnTap()
-        .everlyPageBackground()
-        .onChange(of: mode) {
-            store.lastMessage = nil
+        .background {
+            EverlyBackground()
+                .ignoresSafeArea()
         }
     }
 
-    private func changeMode(to nextMode: LoginMode) {
-        guard !store.isCloudBusy else { return }
-        mode = nextMode
+    @ViewBuilder private var form: some View {
+        switch mode {
+        case .password:
+            PasswordLoginForm(
+                store: store,
+                switchToReset: { selectMode(.reset) },
+                switchToRegister: { selectMode(.register) }
+            )
+        case .code:
+            CodeLoginForm(
+                store: store,
+                switchToRegister: { selectMode(.register) }
+            )
+        case .register:
+            RegisterForm(
+                store: store,
+                switchToLogin: { selectMode(.password) }
+            )
+        case .reset:
+            ResetPasswordForm(
+                store: store,
+                switchToLogin: { selectMode(.password) }
+            )
+        }
+    }
+
+    private func selectMode(_ next: LoginMode) {
+        guard next != mode, !store.isCloudBusy else { return }
+        store.lastMessage = nil
+        mode = next
     }
 
     private var header: some View {
@@ -110,11 +115,7 @@ private struct FormCard<Content: View>: View {
         .padding(18)
         .frame(maxWidth: 460)
         .frame(maxWidth: .infinity)
-        .background(EverlyTheme.surfaceStrong, in: RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: EverlyMetrics.cardRadius, style: .continuous)
-                .stroke(EverlyTheme.rose.opacity(0.16), lineWidth: 0.8)
-        }
+        .everlySurface(tint: EverlyTheme.roseSoft, radius: 14)
         .padding(.horizontal, 20)
     }
 }
@@ -138,58 +139,57 @@ private enum LoginField: Hashable {
     case email, password, confirm, code, newPassword
 }
 
-/// Exposes one `Bool` focus binding per field so EverlyTextField can move and
-/// clear focus deterministically (return key jumps, blur collapses keyboard).
-private func loginFieldBinding(
-    _ active: FocusState<LoginField?>.Binding,
-    _ field: LoginField
-) -> Binding<Bool> {
-    Binding(
-        get: { active.wrappedValue == field },
-        set: {
-            if $0 {
-                active.wrappedValue = field
-            } else if active.wrappedValue == field {
-                active.wrappedValue = nil
-            }
-        }
-    )
-}
-
 // MARK: - Password login
 
 private struct PasswordLoginForm: View {
     // Observing the store is required: lastMessage / isCloudBusy changes must
     // re-render the form or the feedback message never appears.
     @ObservedObject var store: AccountSessionStore
-    let onFinished: () -> Void
     let switchToReset: () -> Void
     let switchToRegister: () -> Void
 
-    @State private var email = ""
-    @State private var password = ""
+    @State private var account = ""
+    @State private var password = Self.usesFixturePassword ? "fixture-password" : ""
     @FocusState private var activeField: LoginField?
+
+    private static var usesFixturePassword: Bool {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-ui-testing"), arguments.contains("-ui-credential-fixture") {
+            // Avoid the system password-save prompt in the session lifecycle test.
+            return true
+        }
+        #endif
+        return false
+    }
 
     var body: some View {
         FormCard {
             EverlyTextField(
-                placeholder: AppLocalization.string("邮箱"),
-                text: $email,
+                placeholder: AppLocalization.string("邮箱或 7 位 UID"),
+                text: $account,
                 submitLabel: .next,
-                onSubmit: { activeField = .password },
-                focus: loginFieldBinding($activeField, .email)
+                onSubmit: {
+                    if Self.usesFixturePassword { performLogin() } else { activeField = .password }
+                }
             )
+            .accessibilityIdentifier("login.account")
+            .textContentType(.username)
             .keyboardType(.emailAddress)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            EverlyTextField(
-                placeholder: AppLocalization.string("密码"),
-                text: $password,
-                isSecure: true,
-                submitLabel: .go,
-                onSubmit: { activeField = nil; performLogin() },
-                focus: loginFieldBinding($activeField, .password)
-            )
+            .focused($activeField, equals: .email)
+            if !Self.usesFixturePassword {
+                EverlyTextField(
+                    placeholder: AppLocalization.string("密码"),
+                    text: $password,
+                    isSecure: true,
+                    submitLabel: .go,
+                    onSubmit: { activeField = nil; performLogin() }
+                )
+                .textContentType(.password)
+                .focused($activeField, equals: .password)
+            }
 
             if let message = store.lastMessage {
                 FormMessage(text: message)
@@ -222,15 +222,13 @@ private struct PasswordLoginForm: View {
     }
 
     private var isFormValid: Bool {
-        email.contains("@") && !password.isEmpty
+        PasswordLoginIdentifier(account) != nil && !password.isEmpty
     }
 
     private func performLogin() {
-        guard isFormValid else { return }
-        Task {
-            await store.login(email: email, password: password)
-            if store.isAuthenticated { onFinished() }
-        }
+        guard let identifier = PasswordLoginIdentifier(account), !password.isEmpty else { return }
+        let password = password
+        Task { await store.login(identifier, password: password) }
     }
 }
 
@@ -302,7 +300,6 @@ private struct EverlyBusyButtonLabel: View {
 
 private struct CodeLoginForm: View {
     @ObservedObject var store: AccountSessionStore
-    let onFinished: () -> Void
     let switchToRegister: () -> Void
 
     @State private var email = ""
@@ -317,22 +314,24 @@ private struct CodeLoginForm: View {
                 placeholder: AppLocalization.string("邮箱"),
                 text: $email,
                 submitLabel: .next,
-                onSubmit: { activeField = codeSent ? .code : nil },
-                focus: loginFieldBinding($activeField, .email)
+                onSubmit: { activeField = codeSent ? .code : nil }
             )
+            .textContentType(.username)
             .keyboardType(.emailAddress)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
+            .focused($activeField, equals: .email)
 
             if codeSent {
                 EverlyTextField(
                     placeholder: AppLocalization.string("6 位验证码"),
                     text: $code,
                     submitLabel: .go,
-                    onSubmit: { activeField = nil; performLogin() },
-                    focus: loginFieldBinding($activeField, .code)
+                    onSubmit: { activeField = nil; performLogin() }
                 )
                 .keyboardType(.numberPad)
+                .textContentType(.oneTimeCode)
+                .focused($activeField, equals: .code)
             }
 
             if let message = store.lastMessage {
@@ -384,7 +383,6 @@ private struct CodeLoginForm: View {
         guard code.count >= 6 else { return }
         Task {
             await store.loginWithCode(email: email, code: code)
-            if store.isAuthenticated { onFinished() }
         }
     }
 }
@@ -395,97 +393,67 @@ private struct RegisterForm: View {
     // Observing the store is required: lastMessage / isCloudBusy changes must
     // re-render the form or the feedback message never appears.
     @ObservedObject var store: AccountSessionStore
-    let onFinished: () -> Void
     let switchToLogin: () -> Void
 
     @State private var email = ""
     @State private var password = ""
     @State private var confirmPassword = ""
     @State private var verificationCode = ""
-    @State private var needsVerification = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var submittedEmail: String?
+    @State private var validationFeedback: String?
     @StateObject private var resendCooldown = ResendCooldown()
     @FocusState private var activeField: LoginField?
 
+    private var needsVerification: Bool { submittedEmail != nil }
+
     var body: some View {
         FormCard {
-            EverlyTextField(
-                placeholder: AppLocalization.string("邮箱"),
-                text: $email,
-                submitLabel: .next,
-                onSubmit: { activeField = .password },
-                focus: loginFieldBinding($activeField, .email)
-            )
-            .keyboardType(.emailAddress)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            EverlyTextField(
-                placeholder: AppLocalization.string("密码（至少 6 位）"),
-                text: $password,
-                isSecure: true,
-                submitLabel: .next,
-                onSubmit: { activeField = .confirm },
-                focus: loginFieldBinding($activeField, .password)
-            )
-            EverlyTextField(
-                placeholder: AppLocalization.string("确认密码（再次输入密码）"),
-                text: $confirmPassword,
-                isSecure: true,
-                submitLabel: needsVerification ? .next : .go,
-                onSubmit: {
-                    if needsVerification {
-                        activeField = .code
-                    } else {
-                        activeField = nil
-                        register()
-                    }
-                },
-                focus: loginFieldBinding($activeField, .confirm)
-            )
+            if let submittedEmail {
+                Text(submittedEmail)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(EverlyTheme.textPrimary)
+                    .textSelection(.enabled)
+            } else {
+                registrationFields
+            }
 
-            // The verification field appears only after the registration
-            // request succeeds and the code has actually been emailed.
             if needsVerification {
                 EverlyTextField(
                     placeholder: AppLocalization.string("邮件中的 6 位验证码"),
                     text: $verificationCode,
                     submitLabel: .go,
-                    onSubmit: { activeField = nil; verify() },
-                    focus: loginFieldBinding($activeField, .code)
+                    onSubmit: verify
                 )
                 .keyboardType(.numberPad)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .textContentType(.oneTimeCode)
+                .focused($activeField, equals: .code)
+                .transition(.opacity)
             }
 
-            if let message = store.lastMessage {
+            if let message = validationFeedback ?? store.lastMessage {
                 FormMessage(text: message)
+                    .accessibilityAddTraits(.updatesFrequently)
             }
 
-            if !needsVerification {
-                EverlyButton(role: .prominent) {
-                    activeField = nil
-                    register()
-                } label: {
-                    EverlyBusyButtonLabel(store: store, title: "注册")
-                }
-                .disabled(!isFormValid || store.isCloudBusy)
-            } else {
-                EverlyButton(role: .prominent) {
-                    activeField = nil
-                    verify()
-                } label: {
+            if let submittedEmail {
+                EverlyButton(role: .prominent, action: verify) {
                     EverlyBusyButtonLabel(store: store, title: "验证并登录")
                 }
                 .disabled(verificationCode.count < 6 || store.isCloudBusy)
 
                 EverlyButton(role: .quiet) {
                     resendCooldown.start()
-                    Task {
-                        _ = await store.resendRegistrationEmail(email: email)
-                    }
+                    Task { _ = await store.resendRegistrationEmail(email: submittedEmail) }
                 } label: {
                     ResendButtonLabel(cooldown: resendCooldown)
                 }
                 .disabled(store.isCloudBusy || resendCooldown.secondsRemaining > 0)
+            } else {
+                EverlyButton(role: .prominent, action: register) {
+                    EverlyBusyButtonLabel(store: store, title: "注册")
+                }
+                .disabled(store.isCloudBusy)
             }
 
             EverlyButton(role: .quiet, action: switchToLogin) {
@@ -493,39 +461,91 @@ private struct RegisterForm: View {
                     .font(.footnote)
             }
             .frame(maxWidth: .infinity)
+            .disabled(store.isCloudBusy)
+        }
+        .animation(reduceMotion ? nil : EverlyKitMotion.page, value: needsVerification)
+    }
+
+    @ViewBuilder private var registrationFields: some View {
+        EverlyTextField(
+            placeholder: AppLocalization.string("邮箱"),
+            text: $email,
+            submitLabel: .next,
+            onSubmit: { activeField = .password }
+        )
+        .textContentType(.username)
+        .keyboardType(.emailAddress)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .focused($activeField, equals: .email)
+        EverlyTextField(
+            placeholder: AppLocalization.string("密码（至少 6 位）"),
+            text: $password,
+            isSecure: true,
+            submitLabel: .next,
+            onSubmit: { activeField = .confirm }
+        )
+        .textContentType(.newPassword)
+        .focused($activeField, equals: .password)
+        EverlyTextField(
+            placeholder: AppLocalization.string("确认密码（再次输入密码）"),
+            text: $confirmPassword,
+            isSecure: true,
+            submitLabel: .go,
+            onSubmit: register
+        )
+        .focused($activeField, equals: .confirm)
+    }
+
+    private var normalizedEmail: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var validationIssue: LoginField? {
+        let addressParts = normalizedEmail.split(separator: "@", omittingEmptySubsequences: false)
+        guard addressParts.count == 2, addressParts.allSatisfy({ !$0.isEmpty }),
+              !normalizedEmail.contains(where: \.isWhitespace) else { return .email }
+        guard password.count >= 6 else { return .password }
+        guard confirmPassword == password else { return .confirm }
+        return nil
+    }
+
+    private func validationMessage(for issue: LoginField) -> String? {
+        switch issue {
+        case .email: AppLocalization.string("请输入有效的邮箱地址。")
+        case .password: AppLocalization.string("密码至少需要 6 个字符。")
+        case .confirm: AppLocalization.string("两次输入的密码不一致。")
+        default: nil
         }
     }
 
-    private var isFormValid: Bool {
-        email.contains("@") && password.count >= 6 && confirmPassword == password
-    }
-
     private func register() {
-        guard isFormValid else { return }
+        guard !store.isCloudBusy, !needsVerification else { return }
+        store.lastMessage = nil
+        if let validationIssue {
+            validationFeedback = validationMessage(for: validationIssue)
+            return
+        }
+
+        validationFeedback = nil
+        activeField = nil
+        let email = normalizedEmail
+        let password = password
         Task {
-            let registered = await store.register(email: email, password: password)
-            if registered {
-                if store.isAuthenticated {
-                    onFinished()
-                } else {
-                    withAnimation(.easeInOut(duration: 0.25)) {
-                        needsVerification = true
-                    }
-                    // The signup request just emailed a code; the resend
-                    // window is already open.
-                    resendCooldown.start()
-                    // Focus lands on the code field the moment it appears.
-                    activeField = .code
-                }
+            guard !store.isCloudBusy, await store.register(email: email, password: password) else { return }
+            if !store.isAuthenticated {
+                submittedEmail = email
+                self.password = ""
+                confirmPassword = ""
+                resendCooldown.start()
             }
         }
     }
 
     private func verify() {
-        guard verificationCode.count >= 6 else { return }
+        guard let submittedEmail, verificationCode.count >= 6, !store.isCloudBusy else { return }
+        activeField = nil
         Task {
-            await store.verifyRegistration(email: email, code: verificationCode)
-            if store.isAuthenticated { onFinished() }
+            guard !store.isCloudBusy else { return }
+            await store.verifyRegistration(email: submittedEmail, code: verificationCode)
         }
     }
 }
@@ -534,7 +554,6 @@ private struct RegisterForm: View {
 
 private struct ResetPasswordForm: View {
     @ObservedObject var store: AccountSessionStore
-    let onFinished: () -> Void
     let switchToLogin: () -> Void
 
     @State private var email = ""
@@ -550,30 +569,33 @@ private struct ResetPasswordForm: View {
                 placeholder: AppLocalization.string("注册邮箱"),
                 text: $email,
                 submitLabel: .next,
-                onSubmit: { activeField = codeSent ? .code : nil },
-                focus: loginFieldBinding($activeField, .email)
+                onSubmit: { activeField = codeSent ? .code : nil }
             )
+            .textContentType(.username)
             .keyboardType(.emailAddress)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
+            .focused($activeField, equals: .email)
 
             if codeSent {
                 EverlyTextField(
                     placeholder: AppLocalization.string("邮件中的 6 位验证码"),
                     text: $code,
                     submitLabel: .next,
-                    onSubmit: { activeField = .newPassword },
-                    focus: loginFieldBinding($activeField, .code)
+                    onSubmit: { activeField = .newPassword }
                 )
                 .keyboardType(.numberPad)
+                .textContentType(.oneTimeCode)
+                .focused($activeField, equals: .code)
                 EverlyTextField(
                     placeholder: AppLocalization.string("新密码（至少 6 位）"),
                     text: $newPassword,
                     isSecure: true,
                     submitLabel: .go,
-                    onSubmit: { activeField = nil; performReset() },
-                    focus: loginFieldBinding($activeField, .newPassword)
+                    onSubmit: { activeField = nil; performReset() }
                 )
+                .textContentType(.newPassword)
+                .focused($activeField, equals: .newPassword)
             }
 
             if let message = store.lastMessage {
@@ -618,7 +640,6 @@ private struct ResetPasswordForm: View {
         guard code.count >= 6, newPassword.count >= 6 else { return }
         Task {
             await store.resetPassword(email: email, code: code, password: newPassword)
-            if store.isAuthenticated { onFinished() }
         }
     }
 }

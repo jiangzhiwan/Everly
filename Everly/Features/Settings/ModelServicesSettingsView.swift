@@ -12,9 +12,8 @@ struct ModelServicesSettingsView: View {
             settingsRoot
                 .id("model-services-root")
                 .offset(x: rootOffset)
-                .allowsHitTesting(viewModel.selectedCapability == nil || editorBackProgress >= 0.999)
-                .accessibilityHidden(viewModel.selectedCapability != nil && editorBackProgress < 0.999)
-                .accessibilityElement(children: viewModel.selectedCapability == nil ? .contain : .ignore)
+                .allowsHitTesting(viewModel.selectedCapability == nil)
+                .accessibilityHidden(viewModel.selectedCapability != nil)
                 .zIndex(0)
 
             if let capability = viewModel.selectedCapability {
@@ -22,7 +21,7 @@ struct ModelServicesSettingsView: View {
                     capability: capability,
                     viewModel: viewModel,
                     onBack: {
-                        withAnimation(.easeInOut(duration: EverlyMetrics.secondaryPageAnimationDuration)) {
+                        withAnimation(EverlyKitMotion.page) {
                             viewModel.selectedCapability = nil
                         }
                     }
@@ -83,7 +82,7 @@ struct ModelServicesSettingsView: View {
 
     private func serviceRow(_ capability: ModelCapability) -> some View {
         EverlyPressable(action: {
-            withAnimation(.easeInOut(duration: EverlyMetrics.secondaryPageAnimationDuration)) {
+            withAnimation(EverlyKitMotion.page) {
                 viewModel.selectedCapability = capability
             }
         }) {

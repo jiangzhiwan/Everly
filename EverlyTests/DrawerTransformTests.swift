@@ -2,33 +2,36 @@ import XCTest
 @testable import Everly
 
 /// Covers the drawer reveal in `EverlyDrawerTransform`: the page scales down,
-/// rotates around its leading edge and translates by the drawer width in
+/// rotates around its top-leading corner and translates down and right in
 /// lockstep with progress, and the inverse transform cancels the page
 /// transform so the page artwork stays visually stable.
 final class DrawerTransformTests: XCTestCase {
     private let drawerWidth: CGFloat = 300
-    private let openPageScale: CGFloat = 0.92
-    private let openRotationDegrees: Double = -5
+    private let viewportHeight: CGFloat = 880
+    private let openPageOffset = CGSize(width: 270, height: 132)
+    private let openPageScale: CGFloat = 0.75
+    private let openRotationDegrees: Double = -8
 
     func testClosedPageKeepsIdentityTransform() {
-        let transform = EverlyDrawerTransform(progress: 0, drawerWidth: drawerWidth)
+        let transform = EverlyDrawerTransform(progress: 0, drawerWidth: drawerWidth, viewportHeight: viewportHeight)
 
         XCTAssertEqual(transform.pageScale, 1, accuracy: 0.0001)
         XCTAssertEqual(transform.pageRotation.degrees, 0, accuracy: 0.0001)
-        XCTAssertEqual(transform.pageOffset, 0, accuracy: 0.0001)
+        XCTAssertEqual(transform.pageOffset, .zero)
     }
 
     func testOpenPageReachesScaleAndRotationTargets() {
-        let transform = EverlyDrawerTransform(progress: 1, drawerWidth: drawerWidth)
+        let transform = EverlyDrawerTransform(progress: 1, drawerWidth: drawerWidth, viewportHeight: viewportHeight)
 
         XCTAssertEqual(transform.pageScale, openPageScale, accuracy: 0.0001)
         XCTAssertEqual(transform.pageRotation.degrees, openRotationDegrees, accuracy: 0.0001)
-        XCTAssertEqual(transform.pageOffset, drawerWidth, accuracy: 0.0001)
+        XCTAssertEqual(transform.pageOffset.width, openPageOffset.width, accuracy: 0.0001)
+        XCTAssertEqual(transform.pageOffset.height, openPageOffset.height, accuracy: 0.0001)
     }
 
     func testTransformAdvancesLinearlyWithProgress() {
         for progress in [0.25, 0.5, 0.75] as [CGFloat] {
-            let transform = EverlyDrawerTransform(progress: progress, drawerWidth: drawerWidth)
+            let transform = EverlyDrawerTransform(progress: progress, drawerWidth: drawerWidth, viewportHeight: viewportHeight)
             XCTAssertEqual(
                 transform.pageScale,
                 1 - (1 - openPageScale) * progress,
@@ -42,20 +45,24 @@ final class DrawerTransformTests: XCTestCase {
                 "rotation should track progress linearly at \(progress)"
             )
             XCTAssertEqual(
-                transform.pageOffset,
-                drawerWidth * progress,
-                accuracy: 0.0001,
-                "offset should track progress linearly at \(progress)"
+                transform.pageOffset.width,
+                openPageOffset.width * progress,
+                accuracy: 0.0001
+            )
+            XCTAssertEqual(
+                transform.pageOffset.height,
+                openPageOffset.height * progress,
+                accuracy: 0.0001
             )
         }
     }
 
     func testScaleNeverGrowsAndRotationMagnitudeNeverShrinks() {
-        var previousScale = EverlyDrawerTransform(progress: 0, drawerWidth: drawerWidth).pageScale
+        var previousScale = EverlyDrawerTransform(progress: 0, drawerWidth: drawerWidth, viewportHeight: viewportHeight).pageScale
         var previousRotation = 0.0
         var progress: CGFloat = 0
         while progress <= 1.0001 {
-            let transform = EverlyDrawerTransform(progress: progress, drawerWidth: drawerWidth)
+            let transform = EverlyDrawerTransform(progress: progress, drawerWidth: drawerWidth, viewportHeight: viewportHeight)
             XCTAssertLessThanOrEqual(
                 transform.pageScale,
                 previousScale + 0.0001,
@@ -75,7 +82,7 @@ final class DrawerTransformTests: XCTestCase {
     func testInverseTransformCancelsPageTransform() {
         var progress: CGFloat = 0
         while progress <= 1.0001 {
-            let transform = EverlyDrawerTransform(progress: progress, drawerWidth: drawerWidth)
+            let transform = EverlyDrawerTransform(progress: progress, drawerWidth: drawerWidth, viewportHeight: viewportHeight)
             XCTAssertEqual(
                 transform.inverseScale * transform.pageScale,
                 1,
@@ -88,7 +95,12 @@ final class DrawerTransformTests: XCTestCase {
                 accuracy: 0.0001
             )
             XCTAssertEqual(
-                transform.inverseOffset + transform.pageOffset,
+                transform.inverseOffset.width + transform.pageOffset.width,
+                0,
+                accuracy: 0.0001
+            )
+            XCTAssertEqual(
+                transform.inverseOffset.height + transform.pageOffset.height,
                 0,
                 accuracy: 0.0001
             )

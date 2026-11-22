@@ -68,20 +68,20 @@ struct ChatMessageFileCard: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(attachment.filename)
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(attachment.isCurrentUser ? Color.white : EverlyTheme.textPrimary)
+                            .foregroundStyle(EverlyTheme.textPrimary)
                             .lineLimit(2)
                             .truncationMode(.middle)
                         Text(statusText)
                             .font(.caption2)
-                            .foregroundStyle(attachment.isCurrentUser ? Color.white.opacity(0.82) : EverlyTheme.textSecondary)
+                            .foregroundStyle(EverlyTheme.textSecondary)
                     }
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(attachment.isCurrentUser ? Color.white.opacity(0.6) : EverlyTheme.textSecondary)
+                        .foregroundStyle(EverlyTheme.textSecondary)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(EverlyKitPressStyle())
 
             if let progress {
                 processingRow(progress)
@@ -92,9 +92,9 @@ struct ChatMessageFileCard: View {
                         Button(action: onContinueOCR) {
                             Label(AppLocalization.format("继续识别（剩余 %lld 页）", count), systemImage: "text.viewfinder")
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(attachment.isCurrentUser ? Color.white : EverlyTheme.blue)
+                                .foregroundStyle(EverlyTheme.textPrimary)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(EverlyKitPressStyle())
                         .accessibilityIdentifier("chat.fileCard.continueOCR.\(attachment.id)")
                     }
                 case .unavailable:
@@ -102,9 +102,9 @@ struct ChatMessageFileCard: View {
                         Button(action: onRetryParse) {
                             Label("重新解析", systemImage: "arrow.clockwise")
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(attachment.isCurrentUser ? Color.white : EverlyTheme.blue)
+                                .foregroundStyle(EverlyTheme.textPrimary)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(EverlyKitPressStyle())
                         .accessibilityIdentifier("chat.fileCard.retry.\(attachment.id)")
                     }
                 default:
@@ -114,10 +114,7 @@ struct ChatMessageFileCard: View {
         }
         .padding(10)
         .frame(maxWidth: 220, alignment: .leading)
-        .background(
-            (attachment.isCurrentUser ? Color.white.opacity(0.14) : EverlyTheme.canvasRaised),
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-        )
+        .everlySurface(tint: EverlyTheme.blue.opacity(0.15), radius: 8)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat.fileCard.\(attachment.id)")
     }
@@ -133,7 +130,7 @@ struct ChatMessageFileCard: View {
                 value: Double(completedPages),
                 total: Double(windowSize),
                 label: AppLocalization.format("本轮 OCR 已处理 %lld/%lld 页", completedPages, windowSize),
-                tint: attachment.isCurrentUser ? Color.white : EverlyTheme.blue
+                tint: EverlyTheme.textPrimary
             )
             .accessibilityIdentifier("chat.fileCard.ocrProgress.\(attachment.id)")
         }
@@ -171,12 +168,12 @@ private struct FileCardThumbnail: View {
             } else {
                 Image(systemName: attachment.isPDF ? "doc.richtext" : "doc.text")
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(attachment.isCurrentUser ? Color.white : EverlyTheme.blue)
+                    .foregroundStyle(EverlyTheme.textPrimary)
             }
         }
         .frame(width: 34, height: 34)
         .background(
-            (attachment.isCurrentUser ? Color.white.opacity(0.18) : EverlyTheme.blue.opacity(0.12)),
+            EverlyTheme.blue.opacity(0.16),
             in: RoundedRectangle(cornerRadius: 8, style: .continuous)
         )
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))

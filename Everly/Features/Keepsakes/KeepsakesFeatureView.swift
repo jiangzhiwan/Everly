@@ -27,7 +27,7 @@ struct KeepsakesFeatureView: View {
     }
 
     var body: some View {
-        EverlyScreen(title: "珍藏", openSidebar: viewModel.presentSidebar) {
+        EverlyScreen(title: "珍藏", openSidebar: viewModel.presentSidebar, backgroundPalette: .mainPage) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if case .failed(let error) = viewModel.keepsakesFeature.loadState {
@@ -116,7 +116,9 @@ struct KeepsakesFeatureView: View {
 
     private func card(_ item: KeepsakesTimelineItem, isDetail: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(item.title).font(.headline)
+            Text(item.title)
+                .font(.headline)
+                .padding(.trailing, 27)
             if item.event == nil, item.date != .distantPast {
                 Text(item.date, format: .dateTime.year().month().day())
                     .font(.caption)
@@ -145,7 +147,12 @@ struct KeepsakesFeatureView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .everlySurface()
+        .everlySurface(tint: EverlyTheme.violet.opacity(0.18), radius: 15)
+        .overlay(alignment: .topTrailing) {
+            EverlyFloralCorner()
+                .frame(width: 28, height: 28)
+                .padding(8)
+        }
     }
 
     @ViewBuilder

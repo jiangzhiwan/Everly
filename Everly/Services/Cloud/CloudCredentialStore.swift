@@ -4,37 +4,37 @@ import Security
 /// Stores the refresh token in the keychain. Cloud credentials are the only
 /// Everly secret outside the local config store, because they grant account
 /// access across app restarts.
-enum CloudCredentialStore {
-    private static let service = "com.everly.cloud.session"
-    private static let account = "everly-refresh-token"
+struct CloudCredentialStore: Sendable {
+    private let service: String
+
+    init(service: String = "com.everly.cloud.session") {
+        self.service = service
+    }
+    private let account = "everly-refresh-token"
 
     enum KeychainError: Error {
         case unexpectedStatus(OSStatus)
     }
 
-    static func save(refreshToken: String) throws {
+    func save(refreshToken: String) throws {
         let data = Data(refreshToken.utf8)
-        let query: [String: Any] = [
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
-        let attributes: [String: Any] = [kSecValueData as String: data]
-        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if status == errSecSuccess { return }
-        guard status == errSecItemNotFound else {
-            throw KeychainError.unexpectedStatus(status)
-        }
-        var item = query
-        item[kSecValueData as String] = data
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let addStatus = SecItemAdd(item as CFDictionary, nil)
+        guard status == errSecItemNotFound else { throw KeychainError.unexpectedStatus(status) }
+        query[kSecValueData as String] = data
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let addStatus = SecItemAdd(query as CFDictionary, nil)
         guard addStatus == errSecSuccess else {
             throw KeychainError.unexpectedStatus(addStatus)
         }
     }
 
-    static func loadRefreshToken() -> String? {
+    func loadRefreshToken() -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -51,7 +51,7 @@ enum CloudCredentialStore {
         return token
     }
 
-    static func clear() {
+    func clear() {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

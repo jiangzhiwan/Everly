@@ -18,7 +18,6 @@ struct SettingsDestinationView: View {
     let onClearLocalData: (Set<LocalDataCategory>, Bool) async -> Bool
     let onDeleteModelConfigurations: () async -> Bool
     let onProfileSaved: () -> Void
-    let onCloudLoggedOut: (() -> Void)?
     let onBack: () -> Void
 
     init(
@@ -38,7 +37,6 @@ struct SettingsDestinationView: View {
         onClearLocalData: @escaping (Set<LocalDataCategory>, Bool) async -> Bool,
         onDeleteModelConfigurations: @escaping () async -> Bool,
         onProfileSaved: @escaping () -> Void,
-        onCloudLoggedOut: (() -> Void)? = nil,
         onBack: @escaping () -> Void
     ) {
         self.route = route
@@ -57,7 +55,6 @@ struct SettingsDestinationView: View {
         self.onClearLocalData = onClearLocalData
         self.onDeleteModelConfigurations = onDeleteModelConfigurations
         self.onProfileSaved = onProfileSaved
-        self.onCloudLoggedOut = onCloudLoggedOut
         self.onBack = onBack
     }
 
@@ -74,8 +71,7 @@ struct SettingsDestinationView: View {
             if let accountSession {
                 CloudAccountView(
                     store: accountSession,
-                    onBack: onBack,
-                    onLoggedOut: { onCloudLoggedOut?() }
+                    onBack: onBack
                 )
             } else {
                 EverlyProgressView()
