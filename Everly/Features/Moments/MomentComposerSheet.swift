@@ -18,11 +18,11 @@ struct MomentComposerSheet: View {
         case city
     }
 
-    let isPublishing: Bool
+    let viewModel: MomentsFeatureViewModel
     let onPreparePhotos: ([PhotosPickerItem]) async throws -> [PendingChatImage]
     let onPublish: (MomentComposerDraft) async -> Bool
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.everlyClosePage) private var dismiss
     @State private var draft = MomentComposerDraft()
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     @State private var isPreparingImages = false
@@ -57,11 +57,6 @@ struct MomentComposerSheet: View {
                         .disabled(!canPublish || isBusy)
                         .accessibilityIdentifier("moments.publish")
                 }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    EverlyButton(role: .quiet, action: { focusedField = nil }) { Text("完成") }
-                        .accessibilityIdentifier("moments.keyboardDone")
-                }
             }
             .everlyPageBackground()
             .dismissKeyboardOnTap()
@@ -78,14 +73,14 @@ struct MomentComposerSheet: View {
                 guard !items.isEmpty else { return }
                 prepare(items)
             }
-            .alert("无法完成操作", isPresented: errorBinding) {
-                Button("好") { localError = nil }
+            .everlyDialog("无法完成操作", isPresented: errorBinding) {
+                EverlyDialogAction("好") { localError = nil }
             } message: {
                 Text(localError ?? AppLocalization.string("请稍后重试。"))
             }
         }
-        .presentationDetents([.large])
-        .interactiveDismissDisabled(isBusy)
+
+        .everlyPageBackDisabled(isBusy)
     }
 
     private var textEditor: some View {
@@ -210,7 +205,7 @@ struct MomentComposerSheet: View {
         !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private var isBusy: Bool { isPublishing || isPreparingImages }
+    private var isBusy: Bool { viewModel.isPublishing || isPreparingImages }
 
     private func prepare(_ items: [PhotosPickerItem]) {
         isPreparingImages = true

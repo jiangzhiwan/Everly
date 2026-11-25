@@ -11,10 +11,12 @@ private enum NewConversationMode: String, CaseIterable, Hashable, Identifiable {
 
 struct NewConversationSheet: View {
     let people: [PersonSummary]
+    let allowsGroupChat: Bool
+    let onOpenPlans: () -> Void
     let onStart: ([PersonSummary]) -> Void
     let onOpenCharacters: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.everlyClosePage) private var dismiss
     @State private var mode: NewConversationMode = .direct
     @State private var selectedIDs: Set<String> = []
     @State private var searchText = ""
@@ -30,13 +32,22 @@ struct NewConversationSheet: View {
                         }
                     }
 
-                    EverlySearchField(text: $searchText, placeholder: "搜索联系人")
+                    if mode == .group, !allowsGroupChat {
+                        Button(action: onOpenPlans) {
+                            Label(SubscriptionFeature.groupChat.localizedDescription, systemImage: "lock")
+                        }
+                        .accessibilityIdentifier("newConversation.groupLocked")
+                    } else {
+                        EverlySearchField(text: $searchText, placeholder: "搜索联系人")
+                    }
                 }
                 .padding(EverlyMetrics.pagePadding)
 
                 ScrollView {
                     LazyVStack(spacing: 8) {
-                        if people.isEmpty {
+                        if mode == .group, !allowsGroupChat {
+                            EmptyView()
+                        } else if people.isEmpty {
                             EverlyEmptyState(
                                 title: "还没有角色",
                                 subtitle: "创建或导入自己的角色，开始新的相处。",
@@ -88,7 +99,7 @@ struct NewConversationSheet: View {
                 .scrollIndicators(.hidden)
             }
             .safeAreaInset(edge: .bottom) {
-                if !people.isEmpty {
+                if !people.isEmpty, mode == .direct || allowsGroupChat {
                     EverlyDrawnButton(role: .prominent, action: start) {
                         Text(startButtonTitle)
                             .font(.body.weight(.semibold))
@@ -109,7 +120,7 @@ struct NewConversationSheet: View {
             }
             .everlyPageBackground()
         }
-        .presentationDetents([.large])
+
     }
 
     private var filteredPeople: [PersonSummary] {
@@ -131,7 +142,7 @@ struct NewConversationSheet: View {
     private var canStart: Bool {
         switch mode {
         case .direct: selectedIDs.count == 1
-        case .group: selectedIDs.count >= 2
+        case .group: allowsGroupChat && selectedIDs.count >= 2
         }
     }
 

@@ -3,12 +3,17 @@ import SwiftUI
 
 struct PersonalProfileSettingsView: View {
     @Bindable var viewModel: ProfileFeatureViewModel
+    let avatarFrame: AccountAppearance.AvatarFrame
+    let account: AccountSessionStore?
     let onSaved: () -> Void
     let onBack: () -> Void
 
     @State private var draft: UserProfileDraft
+    @State private var initialNickname: String
+    @State private var syncError: String?
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var isLoadingPhoto = false
+    @State private var isFinishingSave = false
     @State private var isConfirmingAvatarRemoval = false
     @FocusState private var focusedField: Field?
 
@@ -20,29 +25,60 @@ struct PersonalProfileSettingsView: View {
 
     init(
         viewModel: ProfileFeatureViewModel,
+        account: AccountSessionStore?,
+        avatarFrame: AccountAppearance.AvatarFrame,
         onSaved: @escaping () -> Void,
         onBack: @escaping () -> Void
     ) {
         self.viewModel = viewModel
+        self.avatarFrame = avatarFrame
         self.onSaved = onSaved
         self.onBack = onBack
-        _draft = State(initialValue: UserProfileDraft(profile: viewModel.profile))
+        self.account = account
+        var profile = viewModel.profile
+        if let account, account.isAuthenticated { profile.nickname = account.cloudNickname }
+        _draft = State(initialValue: UserProfileDraft(profile: profile))
+        _initialNickname = State(initialValue: profile.nickname)
     }
 
     var body: some View {
-        SettingsPage(title: "个人资料", onBack: onBack) {
+        SettingsPage(title: "个人资料", onBack: { if !isFinishingSave { onBack() } }) {
             EverlyButton(role: .prominent, action: {
+                guard canSave else { return }
                 focusedField = nil
+                let submitted = draft
+                isFinishingSave = true
                 Task {
-                    if await viewModel.saveProfile(draft) {
-                        draft = UserProfileDraft(profile: viewModel.profile)
-                        onSaved()
-                        DispatchQueue.main.async {
-                            onBack()
+                    defer { isFinishingSave = false }
+                    var localDraft = submitted
+                    if let account, account.isAuthenticated {
+                        let nickname = submitted.nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard nickname.unicodeScalars.count <= 30 else {
+                            syncError = AppLocalization.string("云端昵称不能超过 30 个字符。")
+                            return
                         }
+                        let avatar: AccountSessionStore.AvatarEdit? = submitted.removesAvatar
+                            ? .removal : submitted.avatarData.map(AccountSessionStore.AvatarEdit.replacement)
+                        guard await account.syncIdentity(nickname: nickname == initialNickname ? nil : nickname, avatar: avatar) else {
+                            syncError = account.avatarSyncMessage ?? AppLocalization.string("请稍后重试。")
+                            return
+                        }
+                        initialNickname = account.cloudNickname
+                        localDraft.avatarData = nil
+                        localDraft.removesAvatar = false
+                    }
+                    if await viewModel.saveProfile(localDraft) {
+                        onSaved()
+                        onBack()
                     }
                 }
-            }) { Text("保存") }
+            }) {
+                if isFinishingSave {
+                    EverlyProgressView().frame(height: 20)
+                } else {
+                    Text("保存")
+                }
+            }
             .disabled(!canSave)
             .accessibilityIdentifier("profile.save")
         } content: {
@@ -94,22 +130,16 @@ struct PersonalProfileSettingsView: View {
             guard let item else { return }
             Task { await loadSelectedPhoto(item) }
         }
-        .alert("无法保存资料", isPresented: errorBinding) {
-            Button("好") { viewModel.clearError() }
+        .everlyDialog("无法保存资料", isPresented: errorBinding) {
+            EverlyDialogAction("好") {}
         } message: {
-            Text(viewModel.errorMessage ?? AppLocalization.string("请稍后重试。"))
+            Text(syncError ?? viewModel.errorMessage ?? AppLocalization.string("请稍后重试。"))
         }
-        .alert("移除头像？", isPresented: $isConfirmingAvatarRemoval) {
-            Button("取消", role: .cancel) { }
-            Button("移除", role: .destructive) { markAvatarForRemoval() }
+        .everlyDialog("移除头像？", isPresented: $isConfirmingAvatarRemoval) {
+            EverlyDialogAction("取消", role: .cancel) { }
+            EverlyDialogAction("移除", role: .destructive) { markAvatarForRemoval() }
         } message: {
             Text("保存后，当前头像将从此设备永久删除。")
-        }
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("完成") { focusedField = nil }
-            }
         }
     }
 
@@ -118,7 +148,8 @@ struct PersonalProfileSettingsView: View {
             UserAvatarView(
                 data: displayedAvatarData,
                 shortName: shortName,
-                size: 84
+                size: 84,
+                avatarFrame: avatarFrame
             )
             .overlay {
                 if isLoadingPhoto {
@@ -135,7 +166,7 @@ struct PersonalProfileSettingsView: View {
                 .disabled(isLoadingPhoto || viewModel.isSavingProfile)
                 .accessibilityIdentifier("profile.avatarPicker")
 
-                if displayedAvatarData != nil {
+                if displayedAvatarData != nil || (!draft.removesAvatar && account?.avatarURL != nil) {
                     EverlyButton(role: .destructive, action: {
                         isConfirmingAvatarRemoval = true
                     }) {
@@ -173,7 +204,9 @@ struct PersonalProfileSettingsView: View {
 
     private var displayedAvatarData: Data? {
         if draft.removesAvatar { return nil }
-        return draft.avatarData ?? viewModel.avatarData
+        if let avatar = draft.avatarData { return avatar }
+        if let account, account.isAuthenticated { return account.visibleCloudAvatarData }
+        return viewModel.avatarData
     }
 
     private var shortName: String {
@@ -185,12 +218,13 @@ struct PersonalProfileSettingsView: View {
         !draft.nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !isLoadingPhoto
             && !viewModel.isSavingProfile
+            && !isFinishingSave
     }
 
     private var errorBinding: Binding<Bool> {
         Binding(
-            get: { viewModel.errorMessage != nil },
-            set: { if !$0 { viewModel.clearError() } }
+            get: { syncError != nil || viewModel.errorMessage != nil },
+            set: { if !$0 { syncError = nil; viewModel.clearError() } }
         )
     }
 

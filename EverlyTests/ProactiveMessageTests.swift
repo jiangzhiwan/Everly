@@ -479,13 +479,14 @@ final class ProactiveMessageTests: XCTestCase {
         XCTAssertEqual(result.failedAttemptCount, 0)
         XCTAssertEqual(client.requests.map(\.modelName), ["character-model"])
         XCTAssertTrue(client.requests[0].messages.contains { message in
-            message.role == .system && message.content.contains("Initiate one natural, concise message")
+            message.role == .system && message.content.contains("Initiate one natural, concise reply")
         })
         XCTAssertEqual(try fixture.dependencies.conversationRepository.fetchConversations().map(\.id), [conversation.id])
         let message = try XCTUnwrap(
             fixture.dependencies.conversationRepository.fetchMessages(conversationID: conversation.id).first
         )
         XCTAssertEqual(message.text, "想起你了。")
+        XCTAssertEqual(message.usesParagraphBubbles, true)
         XCTAssertEqual(message.role, .assistant)
         XCTAssertEqual(message.senderID, character.id)
         XCTAssertEqual(
@@ -616,7 +617,8 @@ final class ProactiveMessageTests: XCTestCase {
                 mediaStore: LocalMediaStore(applicationSupportURL: location.directory),
                 chatCompletion: client,
                 proactiveIntervalScheduler: FixedProactiveIntervalScheduler(hours: 8),
-                automationNow: { budgetTime }
+                automationNow: { budgetTime },
+                accountSession: AccountSessionStore(fixtureTier: .ultra)
             )
         }
 
@@ -666,7 +668,8 @@ final class ProactiveMessageTests: XCTestCase {
             modelContainer: EverlyModelContainerFactory.make(isStoredInMemoryOnly: true),
             mediaStore: LocalMediaStore(applicationSupportURL: rootURL),
             chatCompletion: client,
-            automationNow: { budgetTime }
+            automationNow: { budgetTime },
+            accountSession: AccountSessionStore(fixtureTier: .ultra)
         )
         try saveChatConfiguration(in: ProactiveFixture(dependencies: dependencies, rootURL: rootURL))
         var character = makeCharacter(id: "midnight", nextDate: beforeMidnight)
@@ -825,7 +828,8 @@ final class ProactiveMessageTests: XCTestCase {
             dependencies: try AppDependencies.inMemory(
                 applicationSupportURL: rootURL,
                 chatCompletion: client,
-                proactiveIntervalScheduler: scheduler
+                proactiveIntervalScheduler: scheduler,
+                accountSession: AccountSessionStore(fixtureTier: .ultra)
             ),
             rootURL: rootURL
         )

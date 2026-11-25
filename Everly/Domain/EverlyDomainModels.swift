@@ -228,6 +228,9 @@ struct EverlyMessage: Identifiable, Codable, Hashable, Sendable {
     var replacesMessageID: String?
     var createdAt: Date
     var updatedAt: Date
+    /// nil identifies replies saved before model-directed bubbles were introduced.
+    var usesParagraphBubbles: Bool? = nil
+    var peachGiftID: Int? = nil
 }
 
 struct ConversationDigest: Identifiable, Codable, Hashable, Sendable {

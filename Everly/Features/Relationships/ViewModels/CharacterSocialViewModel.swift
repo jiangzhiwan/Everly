@@ -19,6 +19,7 @@ final class CharacterSocialViewModel {
     private let characters: any CharacterRepository
     private let activity: any CharacterActivityRepository
     private let groups: any SocialGroupRepository
+    var hasGroupChatAccess: @MainActor () -> Bool = { true }
 
     private(set) var entries: [Entry] = []
     private(set) var candidates: [Candidate] = []
@@ -33,6 +34,10 @@ final class CharacterSocialViewModel {
     }
 
     func prepareGroup(for event: CharacterSocialEvent) -> SocialGroupDraft? {
+        guard hasGroupChatAccess() else {
+            errorMessage = SubscriptionFeature.groupChat.localizedDescription
+            return nil
+        }
         do {
             let draft = try groups.prepare(bondID: event.bondID, eventID: event.id)
             errorMessage = nil
@@ -44,6 +49,10 @@ final class CharacterSocialViewModel {
     }
 
     func acceptGroup(_ draft: SocialGroupDraft, userName: String) -> String? {
+        guard hasGroupChatAccess() else {
+            errorMessage = SubscriptionFeature.groupChat.localizedDescription
+            return nil
+        }
         do {
             let group = try groups.accept(draft, userName: userName, at: .now)
             errorMessage = nil

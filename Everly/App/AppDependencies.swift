@@ -182,6 +182,15 @@ final class AppDependencies {
         automationBudget = AutomationBudget(
             repository: resourceUsageRepository, now: automationNow, preferences: self.automationPreferencesStore
         )
+        let entitlementAccount = self.accountSession
+        automationBudget.hasSubscriptionAccess = { [weak entitlementAccount] work in
+            let tier = entitlementAccount?.effectiveTier ?? .free
+            switch work {
+            case .proactiveMessage: return SubscriptionFeature.proactiveMessage.isAvailable(to: tier)
+            case .momentPost: return SubscriptionFeature.automaticMoment.isAvailable(to: tier)
+            case .momentInteraction, .lifeEvent, .socialIntroduction, .socialActivity: return true
+            }
+        }
         conversationInsightMutationRepository = SwiftDataConversationInsightMutationRepository(context: context)
         momentRepository = SwiftDataMomentRepository(context: context)
         profileRepository = SwiftDataProfileRepository(context: context)
@@ -371,6 +380,7 @@ final class AppDependencies {
         let usesMomentFixture = arguments.contains("-ui-moments")
         let usesLifeDataFixture = arguments.contains("-ui-life-data")
         let usesHistoryPagingFixture = arguments.contains("-ui-history-paging")
+        let usesStreamingScrollFixture = arguments.contains("-ui-streaming-scroll")
         let usesHistoricalSearchFixture = arguments.contains("-ui-history-search")
         let usesCharacterCardFixture = arguments.contains("-ui-character-card")
         let usesCharacterDraftFixture = arguments.contains("-ui-character-draft")
@@ -379,14 +389,25 @@ final class AppDependencies {
             chatBehavior = .failure
         } else if arguments.contains("-ui-group-suspended") {
             chatBehavior = .suspended
+        } else if usesStreamingScrollFixture {
+            chatBehavior = .scrolling
         } else if usesCharacterDraftFixture {
             chatBehavior = .characterDraft
         } else {
             chatBehavior = .success
         }
+        let testTier: SubscriptionTier? = if arguments.contains("-ui-free-subscription") {
+            .free
+        } else if usesGroupFixture || usesMomentFixture || arguments.contains("-ui-character-social") {
+            .pro
+        } else if usesCallFixture || usesCallAudioProbe {
+            .base
+        } else {
+            nil
+        }
         let dependencies = try inMemory(
             applicationSupportURL: mediaURL,
-            chatCompletion: usesChatFixture || usesGroupFixture || usesCharacterDraftFixture
+            chatCompletion: usesChatFixture || usesGroupFixture || usesCharacterDraftFixture || usesStreamingScrollFixture
                 ? UITestingChatCompletionClient(behavior: chatBehavior)
                 : OpenAICompatibleChatClient(),
             imageGenerator: usesImageFixture
@@ -414,7 +435,7 @@ final class AppDependencies {
             characterCardImporter: usesCharacterCardFixture
                 ? CharacterCardImporter(remoteFetcher: UITestingCharacterCardFetcher())
                 : nil,
-            accountSession: accountSession
+            accountSession: testTier.map { AccountSessionStore(fixtureTier: $0) } ?? accountSession
         )
         if usesChatFixture {
             try dependencies.seedChatUITestFixture()
@@ -443,7 +464,7 @@ final class AppDependencies {
         if usesGroupFixture {
             try dependencies.seedGroupChatUITestFixture()
         }
-        if usesHistoryPagingFixture || usesHistoricalSearchFixture {
+        if usesHistoryPagingFixture || usesHistoricalSearchFixture || usesStreamingScrollFixture {
             try dependencies.seedHistoryPagingUITestFixture(messagesPerConversation: usesHistoricalSearchFixture ? 100 : 60)
         }
         if usesMomentFixture {

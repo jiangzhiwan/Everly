@@ -836,7 +836,8 @@ final class MomentFeatureTests: XCTestCase {
                 imageGenerator: imageGenerator,
                 momentContentGenerator: contentGenerator,
                 momentInteractionPlanner: planner,
-                proactiveIntervalScheduler: LowerBoundMomentScheduler()
+                proactiveIntervalScheduler: LowerBoundMomentScheduler(),
+                accountSession: AccountSessionStore(fixtureTier: .ultra)
             )
             return MomentFixture(dependencies: dependencies, rootURL: rootURL)
         }
@@ -846,7 +847,8 @@ final class MomentFeatureTests: XCTestCase {
                 imageGenerator: imageGenerator,
                 momentContentGenerator: contentGenerator,
                 momentInteractionPlanner: planner,
-                proactiveIntervalScheduler: LowerBoundMomentScheduler()
+                proactiveIntervalScheduler: LowerBoundMomentScheduler(),
+                accountSession: AccountSessionStore(fixtureTier: .ultra)
             ),
             rootURL: rootURL
         )

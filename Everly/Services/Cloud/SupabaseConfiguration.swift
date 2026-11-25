@@ -29,6 +29,7 @@ enum SupabaseError: Error, Equatable {
     case rateLimited
     case weakPassword
     case verificationCodeInvalid
+    case insufficientPeachCoins
     case insufficientCredits
     case featureLimitReached
     case featureNotAvailable
@@ -86,6 +87,7 @@ enum SupabaseError: Error, Equatable {
     static func from(rpcMessage: String, status: Int) -> SupabaseError {
         let message = rpcMessage.lowercased()
         if message.contains("authentication_required") { return .authenticationRequired }
+        if message.contains("insufficient_peach_coins") { return .insufficientPeachCoins }
         if message.contains("insufficient_credits") { return .insufficientCredits }
         if message.contains("feature_limit_reached") { return .featureLimitReached }
         if message.contains("feature_not_available") { return .featureNotAvailable }

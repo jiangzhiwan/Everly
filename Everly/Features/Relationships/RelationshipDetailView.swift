@@ -1,3 +1,4 @@
+import EverlyKit
 import SwiftUI
 
 /// Relationship overview data for the detail page; nil keeps the plain layout
@@ -26,6 +27,9 @@ struct RelationshipDetailView: View {
     let person: PersonSummary
     let relationshipLabel: String?
     let isCharacterLibrary: Bool
+    let appearance: CharacterAppearance
+    let onAppearance: () -> Void
+    var accountSession: AccountSessionStore? = nil
     var overview: RelationshipDetailOverview?
     var onOpenExperience: (ConversationHistoryFocus) -> Void = { _ in }
     var onPropose: (RelationshipKind) -> Void = { _ in }
@@ -42,6 +46,7 @@ struct RelationshipDetailView: View {
     let onArchive: () -> Void
     let onDelete: () -> Void
 
+    @State private var showsDates = false
     @State private var isConfirmingEnd = false
     @State private var isConfirmingPause = false
     @State private var isChoosingReduction = false
@@ -53,12 +58,19 @@ struct RelationshipDetailView: View {
             ScrollView {
                 VStack(spacing: EverlyMetrics.sectionSpacing) {
                     profileHeader
+                    EverlyButton(action: onAppearance) {
+                        Label("角色装扮", systemImage: "sparkles")
+                    }
+                    .accessibilityIdentifier("character.appearance.open")
                     if let overview {
                         overviewSection(overview)
                         proposalSection(overview)
                         growthSection(overview)
                         controlsSection(overview)
                         sharedExperienceSection(overview.experiences)
+                    }
+                    if accountSession != nil, !isCharacterLibrary {
+                        EverlyButton { showsDates = true } label: { Label("约会剧情", systemImage: "heart.text.clipboard") }
                     }
                     aboutSection
                     if isCharacterLibrary {
@@ -74,48 +86,47 @@ struct RelationshipDetailView: View {
             }
             .scrollIndicators(.hidden)
         }
+        .everlySecondaryPage(isPresented: $showsDates) {
+            if let accountSession { PeachDatesView(store: accountSession, companionID: person.id) }
+        }
         .everlyPageBackground()
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
-        .confirmationDialog(
+        .everlyDialog(
             "结束这段关系？",
-            isPresented: $isConfirmingEnd,
-            titleVisibility: .visible
+            isPresented: $isConfirmingEnd
         ) {
-            Button("结束关系", role: .destructive, action: onEnd)
-            Button("取消", role: .cancel) {}
+            EverlyDialogAction("结束关系", role: .destructive, action: onEnd)
+            EverlyDialogAction("取消", role: .cancel) {}
         } message: {
             Text("结束后，对方会停止主动私聊。你仍可以发消息或查看聊天记录。")
         }
-        .confirmationDialog(
+        .everlyDialog(
             "暂停这段关系？",
-            isPresented: $isConfirmingPause,
-            titleVisibility: .visible
+            isPresented: $isConfirmingPause
         ) {
-            Button("暂停关系", role: .destructive, action: onPause)
-            Button("取消", role: .cancel) {}
+            EverlyDialogAction("暂停关系", role: .destructive, action: onPause)
+            EverlyDialogAction("取消", role: .cancel) {}
         } message: {
             Text("暂停期间，对方会停止主动私聊。你仍可以发消息，也可以随时恢复关系。")
         }
-        .confirmationDialog(
+        .everlyDialog(
             "提议升级到哪种关系？",
-            isPresented: $isChoosingUpgrade,
-            titleVisibility: .visible
+            isPresented: $isChoosingUpgrade
         ) {
             ForEach(overview?.upgradeTargets ?? [], id: \.self) { target in
-                Button(overviewKindLabel(target)) { onPropose(target) }
+                EverlyDialogAction(overviewKindLabel(target)) { onPropose(target) }
             }
-            Button("取消", role: .cancel) {}
+            EverlyDialogAction("取消", role: .cancel) {}
         }
-        .confirmationDialog(
+        .everlyDialog(
             "降级到哪种关系？",
-            isPresented: $isChoosingReduction,
-            titleVisibility: .visible
+            isPresented: $isChoosingReduction
         ) {
             ForEach(overview?.reductionTargets ?? [], id: \.self) { target in
-                Button(overviewKindLabel(target)) { onReduce(target) }
+                EverlyDialogAction(overviewKindLabel(target)) { onReduce(target) }
             }
-            Button("取消", role: .cancel) {}
+            EverlyDialogAction("取消", role: .cancel) {}
         }
     }
 
@@ -164,6 +175,7 @@ struct RelationshipDetailView: View {
         .padding(.vertical, 22)
         .frame(maxWidth: .infinity)
         .everlySurface(tint: person.avatarStyle.background, radius: 17)
+        .overlay { CharacterProfileDecorationOverlay(style: appearance.profileDecoration) }
         .overlay(alignment: .topTrailing) {
             EverlyFloralCorner()
                 .frame(width: 43, height: 43)

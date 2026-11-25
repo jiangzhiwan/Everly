@@ -58,6 +58,13 @@ enum RelationshipRoute: Hashable {
 enum ProfileRoute: String, Hashable {
     case personalProfile
     case cloudAccount
+    case subscriptionPlans
+    case peachCoinStore
+    case creditStatement
+    case achievements
+    case announcements
+    case companionAlarms
+    case settingsIndex
     case display
     case modelServices
     case notifications
@@ -146,6 +153,7 @@ struct ChatMessage: Identifiable, Hashable {
     let senderID: String
     let senderName: String
     let text: String
+    let bubbleTexts: [String]
     let time: String
     let createdAt: Date?
     let role: ChatRole
@@ -156,6 +164,7 @@ struct ChatMessage: Identifiable, Hashable {
     let transcript: String?
     let fileAttachments: [ChatMessageFileAttachment]
     let event: ChatEvent?
+    let peachGiftID: Int?
     let isCurrentUser: Bool
     let deliveryState: DeliveryState
 
@@ -168,12 +177,14 @@ struct ChatMessage: Identifiable, Hashable {
         createdAt: Date? = nil,
         role: ChatRole? = nil,
         status: MessageStatus = .sent,
+        usesParagraphBubbles: Bool = false,
         errorMessage: String? = nil,
         imageAttachmentIDs: [String] = [],
         audioAttachmentID: String? = nil,
         transcript: String? = nil,
         fileAttachments: [ChatMessageFileAttachment] = [],
         event: ChatEvent? = nil,
+        peachGiftID: Int? = nil,
         isCurrentUser: Bool,
         deliveryState: DeliveryState
     ) {
@@ -181,9 +192,17 @@ struct ChatMessage: Identifiable, Hashable {
         self.senderID = senderID
         self.senderName = senderName
         self.text = text
+        let resolvedRole = role ?? (isCurrentUser ? .user : .assistant)
+        if resolvedRole == .assistant, event == nil {
+            self.bubbleTexts = usesParagraphBubbles
+                ? ChatReplyParagraphs.bubbles(in: text)
+                : ChatReplySentences.bubbles(in: text, isStreaming: status == .sending)
+        } else {
+            self.bubbleTexts = text.isEmpty ? [] : [text]
+        }
         self.time = time
         self.createdAt = createdAt
-        self.role = role ?? (isCurrentUser ? .user : .assistant)
+        self.role = resolvedRole
         self.status = status
         self.errorMessage = errorMessage
         self.imageAttachmentIDs = imageAttachmentIDs
@@ -191,6 +210,7 @@ struct ChatMessage: Identifiable, Hashable {
         self.transcript = transcript
         self.fileAttachments = fileAttachments
         self.event = event
+        self.peachGiftID = peachGiftID
         self.isCurrentUser = isCurrentUser
         self.deliveryState = deliveryState
     }

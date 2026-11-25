@@ -37,10 +37,10 @@ struct LocalDataSettingsView: View {
             resourceSection
         }
         .task { await viewModel.load() }
-        .sheet(isPresented: $showBackup) {
+        .everlySecondaryPage(isPresented: $showBackup) {
             BackupExportView(viewModel: backupExportViewModel)
         }
-        .sheet(isPresented: $showRestore) {
+        .everlySecondaryPage(isPresented: $showRestore) {
             BackupRestoreView(viewModel: backupRestoreViewModel, beforeRestore: beforeRestore) {
                 await onRestored()
                 await viewModel.load()
@@ -53,11 +53,18 @@ struct LocalDataSettingsView: View {
                     .everlySurface(radius: 12)
             }
         }
-        .alert(item: $confirmation) { item in
-            confirmationAlert(item)
+        .everlyDialog(
+            LocalizedStringKey(confirmation?.title ?? "删除"),
+            isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }),
+            presenting: confirmation
+        ) { item in
+            EverlyDialogAction("删除", role: .destructive) { execute(item) }
+            EverlyDialogAction("取消", role: .cancel) {}
+        } message: { item in
+            Text(LocalizedStringKey(item.message))
         }
-        .alert("无法完成操作", isPresented: errorBinding) {
-            Button("好") { viewModel.clearError() }
+        .everlyDialog("无法完成操作", isPresented: errorBinding) {
+            EverlyDialogAction("好") { viewModel.clearError() }
         } message: {
             Text(viewModel.errorMessage ?? AppLocalization.string("请稍后重试。"))
         }
@@ -210,15 +217,6 @@ struct LocalDataSettingsView: View {
         }
         .padding(12)
         .accessibilityIdentifier("localData.usage.\(category.rawValue)")
-    }
-
-    private func confirmationAlert(_ item: LocalDataConfirmation) -> Alert {
-        Alert(
-            title: Text(LocalizedStringKey(item.title)),
-            message: Text(LocalizedStringKey(item.message)),
-            primaryButton: .destructive(Text("删除")) { execute(item) },
-            secondaryButton: .cancel(Text("取消"))
-        )
     }
 
     private func execute(_ item: LocalDataConfirmation) {

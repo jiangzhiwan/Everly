@@ -24,12 +24,17 @@ final class VoiceCallConversationTurns: VoiceCallTurns {
     private let conversationID: String
     private let user: PersonSummary
     private let feature: MessagesFeatureViewModel
+    private let hasCallAccess: @MainActor () -> Bool
     private let logger = SafeLogger(category: "VoiceCall")
 
-    init(conversationID: String, user: PersonSummary, feature: MessagesFeatureViewModel) {
+    init(
+        conversationID: String, user: PersonSummary, feature: MessagesFeatureViewModel,
+        hasCallAccess: @escaping @MainActor () -> Bool = { true }
+    ) {
         self.conversationID = conversationID
         self.user = user
         self.feature = feature
+        self.hasCallAccess = hasCallAccess
     }
 
     func prepare() throws {
@@ -137,6 +142,7 @@ final class VoiceCallConversationTurns: VoiceCallTurns {
     }
 
     private func readScope() throws -> Scope {
+        guard hasCallAccess() else { throw SubscriptionFeature.voiceCall }
         guard let conversation = try feature.conversationRepository.conversation(id: conversationID),
               conversation.kind == .direct, conversation.participantIDs.count == 1,
               let characterID = conversation.participantIDs.first,

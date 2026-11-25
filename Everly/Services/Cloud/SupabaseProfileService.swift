@@ -18,10 +18,16 @@ struct SupabaseProfile: Codable, Sendable, Equatable {
     }
 }
 
+enum CloudAvatarUpdate: Sendable {
+    case unchanged
+    case set(String?)
+}
+
 protocol SupabaseProfileServicing: Sendable {
     func fetch(userID: UUID, accessToken: String) async throws -> SupabaseProfile?
-    func save(_ profile: SupabaseProfile, accessToken: String) async throws -> SupabaseProfile
+    func saveIdentity(nickname: String?, avatar: CloudAvatarUpdate, userID: UUID, accessToken: String) async throws -> SupabaseProfile
     func uploadAvatar(_ jpegData: Data, userID: UUID, accessToken: String) async throws -> String
+    func downloadAvatar(from url: URL, userID: UUID) async throws -> Data
 }
 
 final class SupabaseProfileService: SupabaseProfileServicing {
@@ -40,12 +46,16 @@ final class SupabaseProfileService: SupabaseProfileServicing {
         headers: [String: String] = [:],
         body: Data? = nil
     ) async throws -> SupabaseTransportResponse {
-        var components = URLComponents(url: path.hasPrefix("/")
+        let url = path.hasPrefix("/")
             ? SupabaseConfiguration.projectURL.appendingPathComponent(path)
-            : SupabaseConfiguration.restBaseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+            : SupabaseConfiguration.restBaseURL.appendingPathComponent(path)
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            throw SupabaseError.invalidResponse
+        }
         if !queryItems.isEmpty { components.queryItems = queryItems }
+        guard let requestURL = components.url else { throw SupabaseError.invalidResponse }
 
-        var request = URLRequest(url: components.url!)
+        var request = URLRequest(url: requestURL)
         request.httpMethod = method
         request.setValue(SupabaseConfiguration.anonKey, forHTTPHeaderField: "apikey")
         request.setValue(contentType, forHTTPHeaderField: "content-type")
@@ -79,19 +89,85 @@ final class SupabaseProfileService: SupabaseProfileServicing {
         return profiles.first
     }
 
-    func save(_ profile: SupabaseProfile, accessToken: String) async throws -> SupabaseProfile {
-        let result = try await request(
+    private struct IdentityUpdate: Encodable {
+        let nickname: String?
+        let id: UUID?
+        let avatar: CloudAvatarUpdate
+
+        enum CodingKeys: String, CodingKey {
+            case nickname, id
+            case avatarURL = "avatar_url"
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encodeIfPresent(nickname, forKey: .nickname)
+            try container.encodeIfPresent(id, forKey: .id)
+            // An explicit null clears an existing cloud avatar.
+            if case let .set(url) = avatar { try container.encode(url, forKey: .avatarURL) }
+        }
+    }
+
+    func saveIdentity(nickname: String?, avatar: CloudAvatarUpdate, userID: UUID, accessToken: String) async throws -> SupabaseProfile {
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        let update = try await request(
+            method: "PATCH",
+            path: "profiles",
+            queryItems: [URLQueryItem(name: "id", value: "eq.\(userID.uuidString.lowercased())")],
+            accessToken: accessToken,
+            headers: ["Prefer": "return=representation"],
+            body: try encoder.encode(IdentityUpdate(nickname: nickname, id: nil, avatar: avatar))
+        )
+        guard update.succeeded else { throw decodeError(update) }
+        if let saved = try decoder.decode([SupabaseProfile].self, from: update.data).first { return saved }
+
+        let insert = try await request(
             method: "POST",
             path: "profiles",
             queryItems: [URLQueryItem(name: "on_conflict", value: "id")],
             accessToken: accessToken,
-            headers: ["Prefer": "resolution=merge-duplicates,return=representation"],
-            body: try JSONEncoder().encode(profile)
+            headers: ["Prefer": "resolution=ignore-duplicates,return=representation"],
+            body: try encoder.encode(IdentityUpdate(
+                nickname: nickname ?? "Everly", id: userID, avatar: avatar
+            ))
         )
+        guard insert.succeeded else { throw decodeError(insert) }
+        if let saved = try decoder.decode([SupabaseProfile].self, from: insert.data).first { return saved }
+        let retry = try await request(
+            method: "PATCH", path: "profiles",
+            queryItems: [URLQueryItem(name: "id", value: "eq.\(userID.uuidString.lowercased())")],
+            accessToken: accessToken, headers: ["Prefer": "return=representation"],
+            body: try encoder.encode(IdentityUpdate(nickname: nickname, id: nil, avatar: avatar))
+        )
+        guard retry.succeeded else { throw decodeError(retry) }
+        guard let saved = try decoder.decode([SupabaseProfile].self, from: retry.data).first else {
+            throw SupabaseError.invalidResponse
+        }
+        return saved
+    }
+
+    /// Accept only public avatar objects for the signed-in user on this project's origin.
+    static func publicAvatarURL(_ value: String, userID: UUID) -> URL? {
+        let prefix = "/storage/v1/object/public/avatars/\(userID.uuidString.lowercased())/"
+        guard let url = URL(string: value), url.scheme == "https",
+              url.host == SupabaseConfiguration.projectURL.host,
+              url.port == nil, url.user == nil, url.password == nil,
+              url.path.hasPrefix(prefix), !url.lastPathComponent.isEmpty,
+              !url.path.dropFirst(prefix.count).contains("/") else { return nil }
+        return url
+    }
+
+    func downloadAvatar(from url: URL, userID: UUID) async throws -> Data {
+        guard Self.publicAvatarURL(url.absoluteString, userID: userID) == url else {
+            throw SupabaseError.invalidResponse
+        }
+        let result = try await transport.send(URLRequest(url: url))
         guard result.succeeded else { throw decodeError(result) }
-        guard let saved = try? JSONDecoder().decode([SupabaseProfile].self, from: result.data),
-              let first = saved.first else { throw SupabaseError.invalidResponse }
-        return first
+        guard !result.data.isEmpty, result.data.count <= 2_000_000 else {
+            throw SupabaseError.invalidResponse
+        }
+        return result.data
     }
 
     /// Uploads the avatar JPEG to `avatars/<userID>/avatar.jpg` and returns a
@@ -107,7 +183,7 @@ final class SupabaseProfileService: SupabaseProfileServicing {
             body: jpegData
         )
         guard result.succeeded else { throw decodeError(result) }
-        let version = Int(Date().timeIntervalSince1970)
+        let version = UUID().uuidString.lowercased()
         return SupabaseConfiguration.projectURL
             .appendingPathComponent("storage/v1/object/public/avatars/\(objectPath)")
             .absoluteString + "?v=\(version)"

@@ -1,3 +1,4 @@
+import EverlyKit
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -11,6 +12,10 @@ struct ChatView: View {
     let sharedExperiences: [SharedRelationshipExperience]
     let availableParticipants: [PersonSummary]
     let groupSettings: GroupConversationSettings?
+    let isGroupReadOnly: Bool
+    let canStartVoiceCall: Bool
+    let wallpaper: CharacterAppearance.Wallpaper
+    let onOpenPlans: () -> Void
     let messages: [ChatMessage]
     let focusedMessageID: String?
     let onShowLatest: () -> Void
@@ -27,10 +32,13 @@ struct ChatView: View {
     let showsTranscription: Bool
     let displayPreferences: DisplayPreferences
     let currentUserAvatarData: Data?
+    let userAvatarFrame: AccountAppearance.AvatarFrame
     let onBack: () -> Void
     let onOpenRelationship: (() -> Void)?
     let onStartVoiceCall: (() -> Void)?
     let onSend: (String, [PendingChatImage], Bool) async -> Bool
+    var onOpenGifts: (() -> Void)? = nil
+    var isGiftPagePresented = false
     let onSendEvent: (ChatEvent, String, [PendingChatImage]) async throws -> Void
     let onSendDocuments: (String, [PendingChatDocument]) async -> Bool
     let onPrepareDocument: (URL) async throws -> PendingChatDocument
@@ -52,7 +60,7 @@ struct ChatView: View {
     let onRegenerate: (String) -> Void
     let onCopy: (String) -> Void
     let onSaveKeepsake: (String) -> Void
-    let onPrepareExcerpt: (String) -> ChatExcerptDraft?
+    let onPrepareExcerpt: ((String) -> ChatExcerptDraft?)?
     let onPublishExcerpt: (ChatExcerptDraft, ChatExcerptDraft.Destination, String) throws -> Void
     let onEditAndResend: (String, String) -> Void
     let onDeleteMessage: (String) -> Void
@@ -74,6 +82,8 @@ struct ChatView: View {
     @State private var viewingAttachmentID: String?
     @State private var viewingFileAttachment: ChatMessageFileAttachment?
     @State private var historyAnchor: String?
+    @State private var followsLatest = true
+    @State private var userIsScrolling = false
     @State private var excerptDraft: ChatExcerptDraft?
     @State private var showsSharedExperiences = false
     @State private var showsEvents = false
@@ -88,6 +98,7 @@ struct ChatView: View {
                     : directStatus,
                 onBack: onBack,
                 onVoiceCall: focusedMessageID == nil && recordingState == .idle ? onStartVoiceCall : nil,
+                voiceCallIsLocked: !canStartVoiceCall,
                 onDetails: focusedMessageID == nil ? { isShowingDetails = true } : nil
             )
 
@@ -110,13 +121,23 @@ struct ChatView: View {
             }
 
             messageTimeline
-            if focusedMessageID == nil {
+            if focusedMessageID == nil, isGroupReadOnly {
+                Button(action: onOpenPlans) {
+                    Label(SubscriptionFeature.groupChat.localizedDescription, systemImage: "lock")
+                        .font(.footnote.weight(.medium))
+                        .padding(12)
+                        .frame(maxWidth: .infinity)
+                }
+                .background(EverlyTheme.surface)
+                .accessibilityIdentifier("chat.group.readOnly")
+            } else if focusedMessageID == nil {
                 ChatComposerView(
                     isGenerating: isGenerating,
                     isHandlingDocument: isHandlingDocument,
                     recordingState: recordingState,
                     supportedDocumentTypes: supportedDocumentTypes,
                     onSend: onSend,
+                    onOpenGifts: onOpenGifts,
                     onSendEvent: onSendEvent,
                     onSendDocuments: onSendDocuments,
                     onPrepareDocument: onPrepareDocument,
@@ -131,15 +152,19 @@ struct ChatView: View {
                 )
             }
         }
-        .everlyPageBackground(usesArtwork: displayPreferences.chatBackground == .artwork)
+        .everlyPageBackground(
+            usesArtwork: displayPreferences.chatBackground == .artwork,
+            chatWallpaper: wallpaper,
+            respectsBottomInset: true
+        )
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(item: $editingMessage) { message in
+        .everlySecondaryPage(item: $editingMessage) { message in
             EditMessageSheet(message: message) { text in
                 onEditAndResend(message.id, text)
                 editingMessage = nil
             }
         }
-        .sheet(item: $excerptDraft) { draft in
+        .everlySecondaryPage(item: $excerptDraft) { draft in
             ChatExcerptSheet(draft: draft) { destination, text in
                 try onPublishExcerpt(draft, destination, text)
             }
@@ -147,14 +172,14 @@ struct ChatView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { excerptDraft = nil }
         }
-        .sheet(item: $viewingFileAttachment) { attachment in
+        .everlySecondaryPage(item: $viewingFileAttachment) { attachment in
             DocumentPreviewSheet(
                 filename: attachment.filename,
                 loadURL: { await onLoadFileURL(attachment.id) },
                 onClose: { viewingFileAttachment = nil }
             )
         }
-        .sheet(isPresented: $isShowingDetails) {
+        .everlySecondaryPage(isPresented: $isShowingDetails) {
             ConversationDetailsSheet(
                 conversation: conversation,
                 participants: participants,
@@ -191,22 +216,21 @@ struct ChatView: View {
                 )
             }
         }
-        .confirmationDialog(
+        .everlyDialog(
             "删除这条消息？",
-            isPresented: deletingMessageBinding,
-            titleVisibility: .visible
+            isPresented: deletingMessageBinding
         ) {
-            Button("删除消息", role: .destructive) {
+            EverlyDialogAction("删除消息", role: .destructive) {
                 if let message = deletingMessage {
                     onDeleteMessage(message.id)
                 }
                 deletingMessage = nil
             }
-            Button("取消", role: .cancel) { deletingMessage = nil }
+            EverlyDialogAction("取消", role: .cancel) { deletingMessage = nil }
         } message: {
             Text("这条消息会从本机删除，相关记忆会失效。")
         }
-        .alert(
+        .everlyDialog(
             "重新生成这条回复？",
             isPresented: Binding(
                 get: { regeneratingMessageID != nil },
@@ -214,36 +238,35 @@ struct ChatView: View {
             ),
             presenting: regeneratingMessageID
         ) { messageID in
-            Button("重新生成", role: .destructive) {
+            EverlyDialogAction("重新生成", role: .destructive) {
                 onRegenerate(messageID)
             }
-            Button("取消", role: .cancel) { }
+            EverlyDialogAction("取消", role: .cancel) { }
         } message: { _ in
             Text("这条回复及之后的消息会被移除，相关记忆会失效。")
         }
-        .confirmationDialog("清空会话？", isPresented: $isConfirmingClear, titleVisibility: .visible) {
-            Button("清空全部消息", role: .destructive, action: onClearConversation)
-            Button("取消", role: .cancel) { }
+        .everlyDialog("清空会话？", isPresented: $isConfirmingClear) {
+            EverlyDialogAction("清空全部消息", role: .destructive, action: onClearConversation)
+            EverlyDialogAction("取消", role: .cancel) { }
         } message: {
             Text("此会话的全部消息会从本机删除，相关记忆会失效。")
         }
-        .confirmationDialog(
+        .everlyDialog(
             "删除会话？",
-            isPresented: $isConfirmingConversationDelete,
-            titleVisibility: .visible
+            isPresented: $isConfirmingConversationDelete
         ) {
-            Button("删除会话", role: .destructive, action: onDeleteConversation)
-            Button("取消", role: .cancel) { }
+            EverlyDialogAction("删除会话", role: .destructive, action: onDeleteConversation)
+            EverlyDialogAction("取消", role: .cancel) { }
         } message: {
             Text("会话和其中的消息会从本机删除，相关记忆会失效。")
         }
-        .alert("回复失败", isPresented: generationErrorBinding) {
-            Button("好", action: onClearError)
+        .everlyDialog("回复失败", isPresented: generationErrorBinding) {
+            EverlyDialogAction("好", action: onClearError)
         } message: {
             Text(generationError ?? AppLocalization.string("请稍后重试。"))
         }
-        .alert("语音操作失败", isPresented: voiceErrorBinding) {
-            Button("好", action: onClearVoiceError)
+        .everlyDialog("语音操作失败", isPresented: voiceErrorBinding) {
+            EverlyDialogAction("好", action: onClearVoiceError)
         } message: {
             Text(voiceError ?? AppLocalization.string("请稍后重试。"))
         }
@@ -368,24 +391,27 @@ struct ChatView: View {
                             .padding(.top, 80)
                     } else {
                         ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                            if let day = timelineDay(at: index) {
-                                Text(day.formatted(date: .abbreviated, time: .omitted))
+                            if let separator = timelineSeparator(at: index) {
+                                Text(separator)
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(EverlyTheme.textSecondary)
                                     .accessibilityAddTraits(.isHeader)
+                                    .accessibilityIdentifier("chat.timeSeparator")
                             }
                             MessageBubble(
                                 message: message,
                                 avatarStyle: avatarStyle(for: message.senderID),
+                                canRetry: !isGroupReadOnly && focusedMessageID == nil,
                                 currentUserAvatarData: currentUserAvatarData,
+                                userAvatarFrame: userAvatarFrame,
                                 onRetry: { onRetry(message.id) },
                                 onOpenImage: { viewingAttachmentID = $0 },
                                 onLoadImage: onLoadImage,
                                 onLoadFileThumbnail: onLoadFileThumbnail,
                                 documentProgress: documentProgress,
                                 onOpenFile: { viewingFileAttachment = $0 },
-                                onContinueOCR: focusedMessageID == nil ? onContinueOCR : nil,
-                                onRetryParse: focusedMessageID == nil ? onRetryParse : nil,
+                                onContinueOCR: focusedMessageID == nil && !isGroupReadOnly ? onContinueOCR : nil,
+                                onRetryParse: focusedMessageID == nil && !isGroupReadOnly ? onRetryParse : nil,
                                 showsTranscription: showsTranscription,
                                 textSize: displayPreferences.chatTextSize,
                                 isPlayingAudio: message.audioAttachmentID == playingAudioAttachmentID,
@@ -417,7 +443,7 @@ struct ChatView: View {
                                     .accessibilityIdentifier("chat.keepsake.save")
                                 }
                                 if focusedMessageID == nil {
-                                    if canShareExcerpt(message) {
+                                    if let onPrepareExcerpt, canShareExcerpt(message) {
                                         Button {
                                             excerptDraft = onPrepareExcerpt(message.id)
                                         } label: {
@@ -425,13 +451,13 @@ struct ChatView: View {
                                         }
                                         .accessibilityIdentifier("chat.excerpt.open")
                                     }
-                                    if message.isCurrentUser, message.event == nil {
+                                    if !isGroupReadOnly, message.isCurrentUser, message.event == nil, message.peachGiftID == nil {
                                         Button {
                                             editingMessage = message
                                         } label: {
                                             Label("编辑并重发", systemImage: "pencil")
                                         }
-                                    } else if !message.isCurrentUser, message.status == .sent {
+                                    } else if !isGroupReadOnly, !message.isCurrentUser, message.status == .sent {
                                         Button {
                                             regeneratingMessageID = message.id
                                         } label: {
@@ -449,13 +475,16 @@ struct ChatView: View {
                             .id(message.id)
                         }
                     }
+                    Color.clear.frame(height: 12).id("chat.timeline.bottom")
+                        .accessibilityHidden(true)
                 }
                 .padding(.horizontal, EverlyMetrics.pagePadding)
-                .padding(.vertical, 14)
-            })
+                .padding(.top, 14)
+            }, proxy: proxy)
             .scrollDismissesKeyboard(.interactively)
             .dismissKeyboardOnTap()
             .scrollIndicators(.hidden)
+            .accessibilityIdentifier("chat.timeline")
             .onChange(of: focusedMessageID, initial: true) { _, target in
                 if let target {
                     proxy.scrollTo(target, anchor: .center)
@@ -467,22 +496,57 @@ struct ChatView: View {
                     historyAnchor = nil
                 }
             }
-            .onChange(of: messages.last) { _, _ in
-                if historyAnchor == nil, focusedMessageID == nil { scrollToLatest(using: proxy) }
+            .onChange(of: messages.last) { previous, latest in
+                guard previous?.id != latest?.id
+                    || previous?.bubbleTexts != latest?.bubbleTexts
+                    || previous?.status != latest?.status
+                    || previous?.audioAttachmentID != latest?.audioAttachmentID
+                    || previous?.imageAttachmentIDs != latest?.imageAttachmentIDs
+                    || previous?.fileAttachments != latest?.fileAttachments
+                else { return }
+                followLatestIfAllowed(using: proxy)
+            }
+            .onChange(of: isTimelineCovered) { _, covered in
+                if !covered { followLatestIfAllowed(using: proxy) }
             }
         }
         // The history window and the latest page have independent scroll positions.
         .id(focusedMessageID)
     }
 
-    @ViewBuilder
-    private func initialTimelineAnchor(_ timeline: some View) -> some View {
-        let anchor: UnitPoint? = focusedMessageID == nil && !messages.isEmpty ? .bottom : nil
-        if #available(iOS 18, *) {
-            timeline.defaultScrollAnchor(anchor, for: .initialOffset)
-        } else {
-            timeline.defaultScrollAnchor(anchor)
+    private struct TimelineGeometry: Equatable {
+        let viewportHeight: CGFloat
+        let contentHeight: CGFloat
+        let nearBottom: Bool
+
+        init(_ geometry: ScrollGeometry) {
+            viewportHeight = geometry.containerSize.height
+            contentHeight = geometry.contentSize.height
+            nearBottom = contentHeight - geometry.visibleRect.maxY <= 8
         }
+    }
+
+    private func initialTimelineAnchor(_ timeline: some View, proxy: ScrollViewProxy) -> some View {
+        let anchor: UnitPoint? = focusedMessageID == nil && !messages.isEmpty ? .bottom : nil
+        return timeline
+            .defaultScrollAnchor(anchor, for: .initialOffset)
+            .onScrollPhaseChange { _, current, context in
+                let wasScrolling = userIsScrolling
+                userIsScrolling = current == .tracking || current == .interacting || current == .decelerating
+                if wasScrolling, !userIsScrolling, current == .idle {
+                    followsLatest = TimelineGeometry(context.geometry).nearBottom
+                    followLatestIfAllowed(using: proxy)
+                }
+            }
+            .onScrollGeometryChange(for: TimelineGeometry.self, of: { TimelineGeometry($0) }) { previous, current in
+                guard focusedMessageID == nil, historyAnchor == nil else { return }
+                if userIsScrolling || (previous.viewportHeight == current.viewportHeight && previous.contentHeight == current.contentHeight) {
+                    followsLatest = current.nearBottom
+                } else {
+                    // A larger reply or a resized viewport does not change the user's pinning intent.
+                    followLatestIfAllowed(using: proxy)
+                }
+            }
     }
 
     private func avatarStyle(for senderID: String) -> AvatarStyle {
@@ -490,27 +554,30 @@ struct ChatView: View {
     }
 
     private func canShareExcerpt(_ message: ChatMessage) -> Bool {
-        conversation.kind == .direct && message.status == .sent && message.role != .system && message.event == nil
+        conversation.kind == .direct && message.status == .sent && message.role != .system && message.event == nil && message.peachGiftID == nil
             && !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && message.imageAttachmentIDs.isEmpty && message.audioAttachmentID == nil
             && message.fileAttachments.isEmpty
     }
 
-    private func timelineDay(at index: Int) -> Date? {
-        guard let date = messages[index].createdAt else { return nil }
-        if index > 0,
-           let previous = messages[index - 1].createdAt,
-           Calendar.autoupdatingCurrent.isDate(date, inSameDayAs: previous) {
-            return nil
-        }
-        return date
+    private func timelineSeparator(at index: Int) -> String? {
+        ChatTimelineSeparator.resolve(
+            date: messages[index].createdAt,
+            previous: index > 0 ? messages[index - 1].createdAt : nil
+        )?.displayText
     }
 
-    private func scrollToLatest(using proxy: ScrollViewProxy) {
-        guard let latestID = messages.last?.id else { return }
-        withAnimation(EverlyKitMotion.value) {
-            proxy.scrollTo(latestID, anchor: .bottom)
-        }
+    private func followLatestIfAllowed(using proxy: ScrollViewProxy) {
+        guard followsLatest, !userIsScrolling, historyAnchor == nil, focusedMessageID == nil,
+              scenePhase == .active, !messages.isEmpty, !isTimelineCovered else { return }
+        proxy.scrollTo("chat.timeline.bottom", anchor: .bottom)
+    }
+
+    private var isTimelineCovered: Bool {
+        isShowingDetails || editingMessage != nil || isGiftPagePresented || excerptDraft != nil
+            || viewingAttachmentID != nil || viewingFileAttachment != nil || deletingMessage != nil
+            || regeneratingMessageID != nil || isConfirmingClear || isConfirmingConversationDelete
+            || generationError != nil || voiceError != nil
     }
 
     private var deletingMessageBinding: Binding<Bool> {
@@ -548,12 +615,14 @@ struct ChatTopBar: View {
     let onBack: () -> Void
     let onDetails: (() -> Void)?
     let onVoiceCall: (() -> Void)?
+    let voiceCallIsLocked: Bool
 
     init(
         title: String,
         subtitle: String?,
         onBack: @escaping () -> Void,
         onVoiceCall: (() -> Void)? = nil,
+        voiceCallIsLocked: Bool = false,
         onDetails: (() -> Void)? = nil
     ) {
         self.title = title
@@ -561,6 +630,7 @@ struct ChatTopBar: View {
         self.onBack = onBack
         self.onDetails = onDetails
         self.onVoiceCall = onVoiceCall
+        self.voiceCallIsLocked = voiceCallIsLocked
     }
 
     var body: some View {
@@ -581,7 +651,7 @@ struct ChatTopBar: View {
             Spacer(minLength: 6)
             if let onVoiceCall {
                 EverlyIconButton(
-                    icon: "phone",
+                    icon: voiceCallIsLocked ? "lock" : "phone",
                     accessibilityLabel: "语音通话",
                     tint: EverlyTheme.blue,
                     action: onVoiceCall
@@ -606,7 +676,9 @@ struct ChatTopBar: View {
 private struct MessageBubble: View {
     let message: ChatMessage
     let avatarStyle: AvatarStyle
+    let canRetry: Bool
     let currentUserAvatarData: Data?
+    let userAvatarFrame: AccountAppearance.AvatarFrame
     let onRetry: () -> Void
     let onOpenImage: (String) -> Void
     let onLoadImage: (String, Bool) async throws -> Data
@@ -659,7 +731,8 @@ private struct MessageBubble: View {
                 UserAvatarView(
                     data: currentUserAvatarData,
                     shortName: String(message.senderName.prefix(1)),
-                    size: 32
+                    size: 32,
+                    avatarFrame: userAvatarFrame
                 )
             }
             if !message.isCurrentUser { Spacer(minLength: 48) }
@@ -667,71 +740,47 @@ private struct MessageBubble: View {
         .frame(maxWidth: .infinity)
     }
 
-    @ViewBuilder
+    private var visibleTexts: [String] {
+        if message.event != nil { return [] }
+        if message.isCurrentUser, message.audioAttachmentID != nil, !showsTranscription { return [] }
+        return message.bubbleTexts
+    }
+
+    private var hasSupportingContent: Bool {
+        message.event != nil || message.peachGiftID != nil || !message.fileAttachments.isEmpty
+            || !message.imageAttachmentIDs.isEmpty || message.audioAttachmentID != nil
+    }
+
     private var messageContent: some View {
-        if message.status == .sending, message.text.isEmpty {
-            EverlyProgressView()
-                .padding(.horizontal, 16)
-                .frame(height: 42)
-                .everlySurface(tint: EverlyTheme.roseSoft)
-        } else {
-            VStack(alignment: .leading, spacing: 8) {
-                if let event = message.event {
-                    ChatEventCard(event: event, title: message.text)
-                        .foregroundStyle(.white)
-                        .accessibilityIdentifier("chat.event.card.\(message.id)")
-                }
-                ForEach(message.fileAttachments) { attachment in
-                    ChatMessageFileCard(
-                        attachment: attachment,
-                        progress: documentProgress[attachment.id],
-                        onLoadThumbnail: onLoadFileThumbnail,
-                        onOpen: { onOpenFile(attachment) },
-                        onContinueOCR: onContinueOCR.map { action in { action(attachment.id) } },
-                        onRetryParse: onRetryParse.map { action in { action(attachment.id) } }
-                    )
-                }
-                if !message.imageAttachmentIDs.isEmpty {
-                    ChatMessageImageGrid(
-                        attachmentIDs: message.imageAttachmentIDs,
-                        onOpen: onOpenImage,
-                        onLoadImage: onLoadImage
-                    )
-                }
-                if let attachmentID = message.audioAttachmentID {
-                    EverlyDrawnButton(role: .quiet, action: {
-                        onToggleAudioPlayback(attachmentID)
-                    }) {
-                        HStack(spacing: 9) {
-                            Image(systemName: isPlayingAudio ? "stop.fill" : "play.fill")
-                                .font(.caption.weight(.bold))
-                                .frame(width: 28, height: 28)
-                                .background(
-                                    EverlyTheme.blue.opacity(0.16),
-                                    in: Circle()
-                                )
-                            Image(systemName: "waveform")
-                                .font(.body.weight(.medium))
-                            Text(isPlayingAudio ? "停止播放" : "播放语音")
-                                .font(.subheadline.weight(.semibold))
-                            Spacer(minLength: 6)
-                        }
-                        .foregroundStyle(EverlyTheme.textPrimary)
+        let texts = visibleTexts
+        let hasFirstBubble = !texts.isEmpty || hasSupportingContent
+        return VStack(alignment: message.isCurrentUser ? .trailing : .leading, spacing: 6) {
+            if hasFirstBubble {
+                bubble(showsRibbon: true) {
+                    supportingContent
+                    if let first = texts.first {
+                        sentence(first, index: 0)
                     }
-                    .accessibilityIdentifier("chat.audio.\(attachmentID)")
                 }
-                if message.event == nil, shouldShowText {
-                    Text(message.text)
-                        .font(messageFont)
-                        .foregroundStyle(EverlyTheme.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("chat.messageText.\(message.id)")
+            }
+            ForEach(Array(texts.dropFirst().enumerated()), id: \.offset) { offset, text in
+                bubble(showsRibbon: false) {
+                    sentence(text, index: offset + 1)
                 }
-                if message.status == .failed {
-                    Text(message.errorMessage ?? AppLocalization.string("回复生成失败，可重试。"))
+            }
+            if message.status == .sending, !message.isCurrentUser {
+                EverlyProgressView()
+                    .padding(.horizontal, 16)
+                    .frame(height: 36)
+                    .modifier(ChatBubbleSurface(isCurrentUser: false, showsRibbon: false))
+                    .accessibilityIdentifier("chat.reply.progress")
+            }
+            if message.status == .failed {
+                bubble(showsRibbon: !hasFirstBubble) {
+                    Text(message.errorMessage ?? AppLocalization.string(canRetry ? "回复生成失败，可重试。" : "回复生成失败。"))
                         .font(.caption)
                         .foregroundStyle(EverlyTheme.destructive)
-                    if !message.isCurrentUser {
+                    if canRetry, !message.isCurrentUser {
                         EverlyDrawnButton(role: .quiet, action: onRetry) {
                             Label("重试", systemImage: "arrow.clockwise")
                                 .font(.caption.weight(.semibold))
@@ -739,23 +788,81 @@ private struct MessageBubble: View {
                     }
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .everlySurface(
-                tint: message.isCurrentUser ? EverlyTheme.blue.opacity(0.25) : EverlyTheme.roseSoft,
-                radius: 12,
-                edge: message.status == .failed ? EverlyTheme.destructive.opacity(0.55)
-                    : (message.isCurrentUser ? EverlyTheme.blue.opacity(0.36) : EverlyTheme.rose.opacity(0.55))
-            )
-            .frame(maxWidth: 286, alignment: message.isCurrentUser ? .trailing : .leading)
         }
+        .frame(maxWidth: 286, alignment: message.isCurrentUser ? .trailing : .leading)
     }
 
-    private var shouldShowText: Bool {
-        guard message.audioAttachmentID != nil, message.isCurrentUser else {
-            return !message.text.isEmpty
+    private func bubble<Content: View>(
+        showsRibbon: Bool, @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8, content: content)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 10)
+            .modifier(ChatBubbleSurface(isCurrentUser: message.isCurrentUser, showsRibbon: showsRibbon))
+    }
+
+    private func sentence(_ text: String, index: Int) -> some View {
+        Text(text)
+            .font(messageFont)
+            .foregroundStyle(EverlyTheme.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier(index == 0 ? "chat.messageText.\(message.id)" : "chat.messageText.\(message.id).\(index)")
+    }
+
+    @ViewBuilder
+    private var supportingContent: some View {
+        if let giftID = message.peachGiftID {
+            PeachGiftArtwork.image(for: giftID)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 132, height: 132)
+                .frame(maxWidth: .infinity)
+                .accessibilityHidden(true)
         }
-        return showsTranscription && !(message.transcript ?? message.text).isEmpty
+        if let event = message.event {
+            ChatEventCard(event: event, title: message.text)
+                .foregroundStyle(.white)
+                .accessibilityIdentifier("chat.event.card.\(message.id)")
+        }
+        ForEach(message.fileAttachments) { attachment in
+            ChatMessageFileCard(
+                attachment: attachment,
+                progress: documentProgress[attachment.id],
+                onLoadThumbnail: onLoadFileThumbnail,
+                onOpen: { onOpenFile(attachment) },
+                onContinueOCR: onContinueOCR.map { action in { action(attachment.id) } },
+                onRetryParse: onRetryParse.map { action in { action(attachment.id) } }
+            )
+        }
+        if !message.imageAttachmentIDs.isEmpty {
+            ChatMessageImageGrid(
+                attachmentIDs: message.imageAttachmentIDs,
+                onOpen: onOpenImage,
+                onLoadImage: onLoadImage
+            )
+        }
+        if let attachmentID = message.audioAttachmentID {
+            EverlyDrawnButton(role: .quiet, action: {
+                onToggleAudioPlayback(attachmentID)
+            }) {
+                HStack(spacing: 9) {
+                    Image(systemName: isPlayingAudio ? "stop.fill" : "play.fill")
+                        .font(.caption.weight(.bold))
+                        .frame(width: 28, height: 28)
+                        .background(
+                            EverlyTheme.blue.opacity(0.16),
+                            in: Circle()
+                        )
+                    Image(systemName: "waveform")
+                        .font(.body.weight(.medium))
+                    Text(isPlayingAudio ? "停止播放" : "播放语音")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer(minLength: 6)
+                }
+                .foregroundStyle(EverlyTheme.textPrimary)
+            }
+            .accessibilityIdentifier("chat.audio.\(attachmentID)")
+        }
     }
 
     private var deliveryIcon: String {
@@ -772,7 +879,7 @@ private struct EditMessageSheet: View {
     let message: ChatMessage
     let onSave: (String) -> Void
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.everlyClosePage) private var dismiss
     @State private var text: String
 
     init(message: ChatMessage, onSave: @escaping (String) -> Void) {
@@ -806,6 +913,6 @@ private struct EditMessageSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+
     }
 }

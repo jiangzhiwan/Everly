@@ -18,8 +18,8 @@ struct MediaSettingsView: View {
                 SettingsToggleRow(title: "使用蜂窝网络下载", detail: "关闭后仅在 Wi-Fi 下下载媒体", icon: "antenna.radiowaves.left.and.right", tint: EverlyTheme.amber, accessibilityIdentifier: "media.downloadsOnCellular", isOn: settingBinding(\.downloadsOnCellular))
             }
         }
-        .alert("无法保存设置", isPresented: errorBinding) {
-            Button("好") { errorMessage = nil }
+        .everlyDialog("无法保存设置", isPresented: errorBinding) {
+            EverlyDialogAction("好") { errorMessage = nil }
         } message: {
             Text(errorMessage ?? AppLocalization.string("请稍后重试。"))
         }

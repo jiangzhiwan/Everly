@@ -4,7 +4,7 @@ struct ChatExcerptSheet: View {
     let draft: ChatExcerptDraft
     let publish: (ChatExcerptDraft.Destination, String) throws -> Void
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.everlyClosePage) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var excerpt: String
     @State private var destination: ChatExcerptDraft.Destination?
@@ -80,11 +80,11 @@ struct ChatExcerptSheet: View {
                         .accessibilityIdentifier("chat.excerpt.publish")
                 }
             }
-            .alert("无法转发摘录", isPresented: Binding(
+            .everlyDialog("无法转发摘录", isPresented: Binding(
                 get: { error != nil },
                 set: { if !$0 { error = nil } }
             )) {
-                Button("好", role: .cancel) { error = nil }
+                EverlyDialogAction("好", role: .cancel) { error = nil }
             } message: {
                 Text(error ?? "")
             }

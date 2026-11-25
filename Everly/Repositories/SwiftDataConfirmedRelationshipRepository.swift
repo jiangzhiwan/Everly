@@ -19,6 +19,7 @@ protocol ConfirmedRelationshipRepository: AnyObject {
 final class SwiftDataConfirmedRelationshipRepository: ConfirmedRelationshipRepository {
     private let context: ModelContext
     // Observe committed changes so in-flight work can cancel immediately.
+    var onConfirmedMilestone: ((RelationshipEvent) -> Void)?
     var onInteractionChange: ((String) -> Void)?
 
     init(context: ModelContext) { self.context = context }
@@ -155,6 +156,7 @@ final class SwiftDataConfirmedRelationshipRepository: ConfirmedRelationshipRepos
         if previous.availability != mutation.state.availability || previous.kind != mutation.state.kind {
             onInteractionChange?(characterID)
         }
+        if mutation.event.kind == .confirmed { onConfirmedMilestone?(mutation.event) }
         return mutation.state
     }
 

@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct CharacterSocialSheet: View {
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.everlyClosePage) private var dismiss
     let characterID: String
     let viewModel: CharacterSocialViewModel
     @Bindable var settings: AutomationSettingsViewModel
@@ -92,13 +92,13 @@ struct CharacterSocialSheet: View {
             }
         }
         .onAppear { viewModel.load(characterID: characterID) }
-        .alert(
+        .everlyDialog(
             "与这两位角色群聊？", isPresented: $isConfirmingGroup, presenting: pendingGroup
         ) { draft in
-            Button(draft.sharedText == nil ? "接受邀请" : "分享到群聊") {
+            EverlyDialogAction(draft.sharedText == nil ? "接受邀请" : "分享到群聊") {
                 if let id = viewModel.acceptGroup(draft, userName: userName) { onOpenGroup(id) }
             }
-            Button("取消", role: .cancel) {}
+            EverlyDialogAction("取消", role: .cancel) {}
         } message: { draft in
             Text(([draft.memberNames.formatted(.list(type: .and))] + [draft.sharedText].compactMap { $0 })
                 .joined(separator: "\n"))

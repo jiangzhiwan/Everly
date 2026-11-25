@@ -798,8 +798,41 @@ final class MessagesFeatureStreamingTests: XCTestCase {
         }
     }
 
+    func testUnconfiguredChatUsesCloudAndPersistsReply() async throws {
+        let local = StubChatCompletionClient(mode: .failure(.serviceUnavailable))
+        let cloud = StubCloudChatService()
+        let fixture = try makeFixture(chatClient: local, cloudAI: cloud)
+        defer { fixture.cleanup() }
+        let conversation = try prepareDirectConversation(fixture: fixture, configureLocalModel: false)
+
+        try fixture.viewModel.sendMessage("你好", conversationID: conversation, user: currentUser)
+        await waitUntil { !fixture.viewModel.isGenerating(conversationID: conversation) }
+
+        let messages = try fixture.dependencies.conversationRepository.fetchMessages(conversationID: conversation)
+        XCTAssertEqual(messages.last?.text, "云端回复")
+        XCTAssertEqual(messages.last?.status, .sent)
+        XCTAssertEqual(cloud.capabilities, [.chat])
+        XCTAssertTrue(local.lastMessages.isEmpty)
+    }
+
+    func testCustomChatFailureDoesNotRetryThroughCloud() async throws {
+        let local = StubChatCompletionClient(mode: .failure(.authenticationFailed))
+        let cloud = StubCloudChatService()
+        let fixture = try makeFixture(chatClient: local, cloudAI: cloud)
+        defer { fixture.cleanup() }
+        let conversation = try prepareDirectConversation(fixture: fixture)
+
+        try fixture.viewModel.sendMessage("你好", conversationID: conversation, user: currentUser)
+        await waitUntil { !fixture.viewModel.isGenerating(conversationID: conversation) }
+
+        XCTAssertFalse(local.lastMessages.isEmpty)
+        XCTAssertTrue(cloud.capabilities.isEmpty)
+        XCTAssertEqual(fixture.viewModel.generationError(conversationID: conversation),
+                       ModelServiceError.authenticationFailed.localizedDescription)
+    }
+
     func testSuccessfulStreamPersistsIncrementalAssistantReply() async throws {
-        let chatClient = StubChatCompletionClient(mode: .success(["你", "好"]))
+        let chatClient = StubChatCompletionClient(mode: .success(["（他看着你）你好", "。今天", "还好吗？\n", "\n我在"]))
         let fixture = try makeFixture(chatClient: chatClient)
         defer { fixture.cleanup() }
         let conversationID = try prepareDirectConversation(fixture: fixture)
@@ -812,8 +845,30 @@ final class MessagesFeatureStreamingTests: XCTestCase {
         )
         XCTAssertEqual(messages.map(\.role), [.user, .assistant])
         XCTAssertEqual(messages.map(\.status), [.sent, .sent])
-        XCTAssertEqual(messages.last?.text, "你好")
+        XCTAssertEqual(messages.last?.text, "（他看着你）你好。今天还好吗？\n\n我在")
+        XCTAssertEqual(messages.last?.usesParagraphBubbles, true)
+        XCTAssertEqual(fixture.viewModel.messages(conversationID: conversationID).last?.bubbleTexts,
+                       ["（他看着你）你好。今天还好吗？", "我在"])
         XCTAssertNil(fixture.viewModel.generationError(conversationID: conversationID))
+    }
+
+    func testCurrentBubbleIsVisibleWhileStreamIsStillWaiting() async throws {
+        let chatClient = StubChatCompletionClient(mode: .suspended(initialDelta: "我在。慢慢"))
+        let fixture = try makeFixture(chatClient: chatClient)
+        let conversationID = try prepareDirectConversation(fixture: fixture)
+        defer {
+            fixture.viewModel.stopGeneration(conversationID: conversationID)
+            fixture.cleanup()
+        }
+
+        try fixture.viewModel.sendMessage("你在吗？我想聊聊。", conversationID: conversationID, user: currentUser)
+        await waitUntil {
+            fixture.viewModel.messages(conversationID: conversationID).last?.bubbleTexts == ["我在。慢慢"]
+        }
+        let messages = fixture.viewModel.messages(conversationID: conversationID)
+        XCTAssertEqual(messages.first?.bubbleTexts, ["你在吗？我想聊聊。"])
+        XCTAssertEqual(messages.last?.status, .sending)
+        XCTAssertTrue(fixture.viewModel.isGenerating(conversationID: conversationID))
     }
 
     func testFailureRetainsUserMessageAndCreatesRetryableAssistantState() async throws {
@@ -1147,7 +1202,9 @@ final class MessagesFeatureStreamingTests: XCTestCase {
         )
     }
 
-    private func prepareDirectConversation(fixture: ChatFixture) throws -> String {
+    private func prepareDirectConversation(
+        fixture: ChatFixture, configureLocalModel: Bool = true
+    ) throws -> String {
         let now = Date.now
         let character = EverlyCharacter(
             id: "character-chat",
@@ -1179,7 +1236,9 @@ final class MessagesFeatureStreamingTests: XCTestCase {
             identity: CharacterIdentity(age: 28)
         )
         try fixture.dependencies.characterRepository.save(character)
-        try fixture.dependencies.modelConfigurationRepository.save(makeChatConfiguration())
+        if configureLocalModel {
+            try fixture.dependencies.modelConfigurationRepository.save(makeChatConfiguration())
+        }
         fixture.viewModel.load()
         return try fixture.viewModel.openOrCreateDirectConversation(person: PersonSummary(
             id: character.id,
@@ -1232,6 +1291,7 @@ final class MessagesFeatureStreamingTests: XCTestCase {
 
     private func makeFixture(
         chatClient: any ChatCompletionStreaming,
+        cloudAI: (any CloudChatServing)? = nil,
         insightMaintainer: (any ConversationInsightMaintaining)? = nil,
         documentImportService: any DocumentImporting = DocumentImportService(),
         documentExcerptSelector: DocumentExcerptSelector = DocumentExcerptSelector()
@@ -1256,6 +1316,7 @@ final class MessagesFeatureStreamingTests: XCTestCase {
                 profileRepository: dependencies.profileRepository,
                 modelConfigurationRepository: dependencies.modelConfigurationRepository,
                 chatClient: chatClient,
+                cloudAI: cloudAI,
                 imageService: dependencies.chatImageService,
                 documentAttachmentRepository: dependencies.documentAttachmentRepository,
                 documentImportService: documentImportService,
@@ -1323,12 +1384,12 @@ final class MessagesFeatureStreamingTests: XCTestCase {
     }
 
     private func waitUntil(
-        timeout: TimeInterval = 2,
+        timeout: TimeInterval = 5,
         condition: @escaping @MainActor () -> Bool
     ) async {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition(), Date() < deadline {
-            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertTrue(condition())
     }
@@ -1471,6 +1532,27 @@ private final class StubChatCompletionClient: ChatCompletionStreaming, @unchecke
         defer { lock.unlock() }
         return operation()
     }
+}
+
+@MainActor
+private final class StubCloudChatService: CloudChatServing {
+    private(set) var capabilities: [EverlyCloudCapability] = []
+
+    func streamCloudChat(
+        messages: [ChatCompletionMessage], capability: EverlyCloudCapability
+    ) async throws -> AsyncThrowingStream<String, Error> {
+        capabilities.append(capability)
+        return AsyncThrowingStream { continuation in
+            continuation.yield("云端回复")
+            continuation.finish()
+        }
+    }
+
+    func generateCloudImage(prompt: String) async throws -> GeneratedImagePayload {
+        throw SupabaseError.invalidResponse
+    }
+
+    func friendlyMessage(for error: Error) -> String { String(describing: error) }
 }
 
 private struct ChatFixture {

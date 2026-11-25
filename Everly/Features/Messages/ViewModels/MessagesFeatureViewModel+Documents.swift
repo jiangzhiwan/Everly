@@ -42,6 +42,7 @@ extension MessagesFeatureViewModel {
     ) async throws {
         try Task.checkCancellation()
         guard !documents.isEmpty else { return }
+        try requireConversationWriteAccess(conversationID)
         onInteractiveWorkStart?()
         cancelConversationTasks(conversationID: conversationID)
         let id = UUID()

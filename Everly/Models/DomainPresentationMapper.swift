@@ -81,6 +81,7 @@ enum DomainPresentationMapper {
             createdAt: message.createdAt,
             role: message.role,
             status: message.status,
+            usesParagraphBubbles: message.usesParagraphBubbles == true,
             errorMessage: message.status == .failed
                 ? AppLocalization.string("回复生成失败，可重试。")
                 : nil,
@@ -89,6 +90,7 @@ enum DomainPresentationMapper {
             transcript: audio?.transcript,
             fileAttachments: fileAttachments(from: attachments, isCurrentUser: message.role == .user),
             event: event,
+            peachGiftID: message.peachGiftID,
             isCurrentUser: message.role == .user,
             deliveryState: deliveryState(for: message.status)
         )

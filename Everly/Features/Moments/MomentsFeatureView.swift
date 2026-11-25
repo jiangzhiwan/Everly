@@ -1,7 +1,9 @@
+import EverlyKit
 import SwiftUI
 
 struct MomentsFeatureView: View {
     @Bindable var viewModel: AppShellViewModel
+    let accountAppearance: AccountAppearance
     @State private var openedImage: OpenedMomentImage?
     @State private var authorID: String?
     @State private var kind: MomentKind?
@@ -44,7 +46,8 @@ struct MomentsFeatureView: View {
                         ForEach(moments) { moment in
                             MomentCard(
                                 moment: moment,
-                                currentUserAvatarData: viewModel.profileFeature.avatarData,
+                                currentUserAvatarData: viewModel.currentUserAvatarData,
+                                accountAppearance: accountAppearance,
                                 isLiked: viewModel.likedMomentIDs.contains(moment.id),
                                 isBookmarked: viewModel.momentsFeature.bookmarkedMomentIDs.contains(moment.id),
                                 isRetryingImage: viewModel.momentsFeature.retryingMomentID == moment.id,
@@ -83,8 +86,8 @@ struct MomentsFeatureView: View {
         .onChange(of: viewModel.momentsFeature.timelineAuthors.map(\.id)) { _, authors in
             if let authorID, !authors.contains(authorID) { self.authorID = nil }
         }
-        .alert("无法生成动态图片", isPresented: imageRetryErrorPresented) {
-            Button("好", role: .cancel) {}
+        .everlyDialog("无法生成动态图片", isPresented: imageRetryErrorPresented) {
+            EverlyDialogAction("好", role: .cancel) {}
         } message: {
             Text(viewModel.momentsFeature.imageRetryError ?? "")
         }
@@ -141,6 +144,7 @@ private struct OpenedMomentImage: Identifiable {
 private struct MomentCard: View {
     let moment: MomentSummary
     let currentUserAvatarData: Data?
+    let accountAppearance: AccountAppearance
     let isLiked: Bool
     let isBookmarked: Bool
     let isRetryingImage: Bool
@@ -209,7 +213,8 @@ private struct MomentCard: View {
                 UserAvatarView(
                     data: currentUserAvatarData,
                     shortName: moment.author.shortName,
-                    size: 42
+                    size: 42,
+                    avatarFrame: accountAppearance.avatarFrame
                 )
             } else {
                 EverlyAvatar(
@@ -222,7 +227,8 @@ private struct MomentCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(moment.author.name)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(EverlyTheme.textPrimary)
+                    .foregroundStyle(moment.isCurrentUserAuthor && accountAppearance.goldNickname
+                                     ? EverlyKitTheme.goldThread : EverlyTheme.textPrimary)
                 Text(moment.time)
                     .font(.caption)
                     .foregroundStyle(EverlyTheme.textSecondary)
@@ -292,11 +298,11 @@ private struct MomentCard: View {
             } else {
                 ForEach(moment.comments) { comment in
                     if comment.isReply {
-                        MomentCommentRow(comment: comment, currentUserAvatarData: currentUserAvatarData)
+                        commentRow(comment)
                             .padding(.leading, 22)
                     } else {
                         EverlyPressable(action: { replyTarget = comment }) {
-                            MomentCommentRow(comment: comment, currentUserAvatarData: currentUserAvatarData)
+                            commentRow(comment)
                         }
                         .accessibilityLabel(AppLocalization.format("reply_to_format", comment.author.name))
                         .accessibilityIdentifier("moments.reply.\(comment.id)")
@@ -365,11 +371,20 @@ private struct MomentCard: View {
             }
         }
     }
+
+    private func commentRow(_ comment: MomentCommentSummary) -> some View {
+        MomentCommentRow(
+            comment: comment,
+            currentUserAvatarData: currentUserAvatarData,
+            accountAppearance: accountAppearance
+        )
+    }
 }
 
 private struct MomentCommentRow: View {
     let comment: MomentCommentSummary
     let currentUserAvatarData: Data?
+    let accountAppearance: AccountAppearance
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -377,7 +392,8 @@ private struct MomentCommentRow: View {
                 UserAvatarView(
                     data: currentUserAvatarData,
                     shortName: comment.author.shortName,
-                    size: 30
+                    size: 30,
+                    avatarFrame: accountAppearance.avatarFrame
                 )
             } else {
                 EverlyAvatar(
@@ -390,6 +406,8 @@ private struct MomentCommentRow: View {
                 HStack(spacing: 5) {
                     Text(comment.author.name)
                         .font(.caption.weight(.semibold))
+                        .foregroundStyle(comment.isCurrentUserAuthor && accountAppearance.goldNickname
+                                         ? EverlyKitTheme.goldThread : EverlyTheme.textPrimary)
                     if let target = comment.replyingToAuthorName {
                         Text(AppLocalization.format("comment_reply_target_format", target))
                             .font(.caption)

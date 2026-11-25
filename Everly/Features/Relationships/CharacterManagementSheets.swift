@@ -13,7 +13,7 @@ struct CharacterEditorSheet: View {
     let importedDraft: CharacterEditorDraft?
     let onSaved: (String?) -> Void
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.everlyClosePage) private var dismiss
     @State private var draft = CharacterEditorDraft()
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var isLoaded = false
@@ -54,12 +54,12 @@ struct CharacterEditorSheet: View {
                 .padding(EverlyMetrics.pagePadding)
                 .padding(.bottom, EverlyMetrics.scrollBottomPadding)
             }
+            .dismissKeyboardOnTap()
             .scrollDismissesKeyboard(.interactively)
             .scrollIndicators(.hidden)
         }
-        .everlyPageBackground()
-        .dismissKeyboardOnTap()
-        .interactiveDismissDisabled(viewModel.isBusy)
+        .everlyPageBackground(respectsBottomInset: true)
+        .everlyPageBackDisabled(viewModel.isBusy)
         .onDisappear { suggestionTask?.cancel() }
         .task {
             do {
@@ -99,8 +99,8 @@ struct CharacterEditorSheet: View {
                     ?? CharacterCardError.invalidAvatar.localizedDescription
             }
         }
-        .alert("无法完成操作", isPresented: localErrorBinding) {
-            Button("好") { localError = nil }
+        .everlyDialog("无法完成操作", isPresented: localErrorBinding) {
+            EverlyDialogAction("好") { localError = nil }
         } message: {
             Text(localError ?? AppLocalization.string("请稍后重试。"))
         }
@@ -109,6 +109,7 @@ struct CharacterEditorSheet: View {
     private var topBar: some View {
         HStack {
             EverlyButton(role: .quiet, action: dismiss.callAsFunction) { Text("取消") }
+                .accessibilityIdentifier("characters.editor.cancel")
                 .disabled(viewModel.isBusy)
             Spacer()
             Text(AppLocalization.string(isCreating ? (importedDraft == nil ? "新建角色" : "预览导入角色") : "角色活动设置"))
@@ -350,54 +351,64 @@ struct CharacterEditorSheet: View {
 }
 
 struct CharacterURLImportSheet: View {
-    let isBusy: Bool
+    let viewModel: CharacterManagementViewModel
     let onImport: (String) async -> Void
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.everlyClosePage) private var dismiss
     @State private var urlString = ""
+    @State private var isURLFocused = false
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 EverlyButton(role: .quiet, action: dismiss.callAsFunction) { Text("取消") }
                     .disabled(isBusy)
-                Spacer()
                 Text("从链接导入")
                     .font(.headline.weight(.semibold))
-                    .foregroundStyle(EverlyTheme.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
-                EverlyButton(role: .quiet, action: {
-                    let value = urlString
-                    Task {
-                        await onImport(value)
-                        dismiss()
-                    }
-                }) { Text("导入") }
-                .disabled(!canImport || isBusy)
-                .foregroundStyle(canImport ? EverlyTheme.blue : EverlyTheme.textSecondary)
-                .accessibilityIdentifier("characters.importURLConfirm")
             }
             .padding(.horizontal, EverlyMetrics.pagePadding)
             .frame(height: EverlyMetrics.topBarHeight)
 
-            VStack(alignment: .leading, spacing: 10) {
-                Text("PNG 或 JSON 直链")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(EverlyTheme.textPrimary)
-                EverlyTextField(placeholder: "https://example.com/character.json", text: $urlString)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("PNG 或 JSON 直链")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(EverlyTheme.textPrimary)
+                    EverlyTextField(
+                        placeholder: "https://example.com/character.json",
+                        text: $urlString, submitLabel: .go, onSubmit: submit, focus: $isURLFocused
+                    )
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
                     .accessibilityIdentifier("characters.importURL")
-                Text("仅支持可直接下载的 PNG 或 JSON 文件，不解析分享页面。")
-                    .font(.caption)
-                    .foregroundStyle(EverlyTheme.textSecondary)
+                    Text("仅支持可直接下载的 PNG 或 JSON 文件，不解析分享页面。")
+                        .font(.caption)
+                        .foregroundStyle(EverlyTheme.textSecondary)
+                    EverlyButton(role: .prominent, action: submit) { Text("导入") }
+                        .disabled(!canImport || isBusy)
+                        .accessibilityIdentifier("characters.importURLConfirm")
+                }
+                .padding(EverlyMetrics.pagePadding)
             }
-            .padding(EverlyMetrics.pagePadding)
-            Spacer()
+            .scrollDismissesKeyboard(.interactively)
         }
-        .everlyPageBackground()
-        .dismissKeyboardOnTap()
-        .presentationDetents([.medium])
-        .interactiveDismissDisabled(isBusy)
+        .everlyPageBackDisabled(isBusy)
     }
+
+    private func submit() {
+        guard canImport, !isBusy else { return }
+        let value = urlString
+        isURLFocused = false
+        Task {
+            await onImport(value)
+            dismiss()
+        }
+    }
+
+    private var isBusy: Bool { viewModel.isBusy }
 
     private var canImport: Bool {
         !urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -408,7 +419,7 @@ struct ArchivedCharactersSheet: View {
     @Bindable var viewModel: CharacterManagementViewModel
     let onChanged: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.everlyClosePage) private var dismiss
     @State private var deletingCharacter: EverlyCharacter?
 
     var body: some View {
@@ -466,18 +477,17 @@ struct ArchivedCharactersSheet: View {
         }
         .everlyPageBackground()
         .dismissKeyboardOnTap()
-        .confirmationDialog(
+        .everlyDialog(
             "永久删除角色？",
-            isPresented: deletingCharacterBinding,
-            titleVisibility: .visible
+            isPresented: deletingCharacterBinding
         ) {
-            Button("仅删除角色", role: .destructive) {
+            EverlyDialogAction("仅删除角色", role: .destructive) {
                 deleteSelectedCharacter(cascadeRelatedData: false)
             }
-            Button("同时删除聊天、记忆、动态和媒体", role: .destructive) {
+            EverlyDialogAction("同时删除聊天、记忆、动态和媒体", role: .destructive) {
                 deleteSelectedCharacter(cascadeRelatedData: true)
             }
-            Button("取消", role: .cancel) { deletingCharacter = nil }
+            EverlyDialogAction("取消", role: .cancel) { deletingCharacter = nil }
         } message: {
             Text("永久删除无法撤销。选择是否一并清理该角色的相关内容。")
         }
@@ -550,17 +560,16 @@ private struct EditorMultilineField: View {
     var identifier: String? = nil
 
     var body: some View {
-        EverlyTextEditor(placeholder: placeholder, text: $text, minHeight: minimumHeight)
-            .accessibilityIdentifier(identifier ?? placeholder)
-            .font(monospaced ? .caption.monospaced() : .body)
-            .overlay(alignment: .topLeading) {
-                if !title.isEmpty {
-                    Text(LocalizedStringKey(title))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(EverlyTheme.textSecondary)
-                        .offset(y: -22)
-                }
+        VStack(alignment: .leading, spacing: 6) {
+            if !title.isEmpty {
+                Text(LocalizedStringKey(title))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EverlyTheme.textSecondary)
             }
+            EverlyTextEditor(placeholder: placeholder, text: $text, minHeight: minimumHeight)
+                .accessibilityIdentifier(identifier ?? placeholder)
+                .font(monospaced ? .caption.monospaced() : .body)
+        }
     }
 }
 

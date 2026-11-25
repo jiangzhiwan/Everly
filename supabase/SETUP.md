@@ -45,12 +45,21 @@ Everly 需要:邮箱+密码注册(带验证码确认)、邮箱验证码登录、
 
 ## 第 3 步:执行数据库迁移(核心)
 
-共 4 个 SQL 文件,在项目 `supabase/migrations/` 目录下。**按顺序**执行:
+SQL 文件在项目 `supabase/migrations/` 目录下。**按顺序**执行:
 
 1. `202611210001_baseline.sql` — 表结构(资料、积分账本、订阅、商店、权益上限)
 2. `202611210002_credit_rpc.sql` — 积分引擎(发放、预扣、结算、流水)
 3. `202611210003_account_state.sql` — 订阅生命周期、结账、账户状态、注册赠送
 4. `202611220001_account_uid.sql` — 为现有账户回填 UID，并为新账号从 1000000 起自动分配七位 UID
+
+5. `202611220002_subscription_billing_interval.sql` — 返回当前订阅的月付或年付周期
+6. `202611230001_daily_login_reward.sql` — 每日来信领积分和订阅续费时的有效期更新
+7. `202611230002_profile_features.sql` — 账户成长、成就和普通公告
+8. `202611240001_peach_coin_wallet.sql` — 桃心币钱包
+9. `202611240002_peach_companions.sql` — 桃心币伴侣功能
+10. `202611240003_operations_messages.sql` — 运营邮件收件名单、奖励领取和活动公告
+
+已有环境只应用尚未执行的迁移。发布支持每日来信的 iOS 客户端前先应用第六条迁移。客户端需要查询领取资格，查询失败时会显示重试。
 
 操作方法(每个文件一次):
 
@@ -137,6 +146,10 @@ supabase functions deploy uid-login
 
 ---
 
+已有环境更新 AI 扣费时，先应用 202611240004_ai_credit_settlement.sql，再部署 ai-gateway。更新 iOS 后，用测试账号清除本地对话模型配置并发送一次文本消息。按默认计价，收到回复后余额减少 1 积分，流水出现一笔扣除。余额不足或云端配置缺失时，余额保持不变。
+
+---
+
 ## 第 6 步:配置密钥(Edge Function Secrets)
 
 在项目根目录执行(每个 set 一条命令):
@@ -156,10 +169,11 @@ supabase secrets set ALLOW_SUBSCRIPTION_SIMULATION=true
 | `OPENAI_COMPATIBLE_BASE_URL` | 你的 OpenAI 兼容上游地址。例如 `https://api.openai.com`、`https://api.moonshot.cn/v1` 填 `https://api.moonshot.cn`、或任何兼容中转站。结尾不要带 `/`。 |
 | `OPENAI_COMPATIBLE_KEY` | 该上游的 API Key,只存服务端,客户端永远拿不到。 |
 | `OPENAI_COMPATIBLE_MODEL` | 默认对话模型名,如 `gpt-4o-mini`、`deepseek-chat` 等。客户端请求可以带 model 字段覆盖;不填时用这个默认值。 |
-| `OPENAI_COMPATIBLE_IMAGE_MODEL` | 默认图片生成模型名,如 `dall-e-3`。如果你的上游不支持生图,可以先随便填一个名字,生图功能会调用失败但不影响其他功能;以后换上游再改。 |
+| `OPENAI_COMPATIBLE_VISION_MODEL` | 可选。图片理解模型名，未设置时使用默认对话模型，该模型需支持图片输入。 |
+| `OPENAI_COMPATIBLE_IMAGE_MODEL` | 图片生成模型名。未设置时，生图请求会在预占积分前返回配置错误。 |
 | `ALLOW_SUBSCRIPTION_SIMULATION` | 固定 `true`。模拟支付开启;以后接真实支付时改成 false 即关闭商店模拟结账。 |
 
-**验证**:执行 `supabase secrets list`,能看到这 5 条密钥。
+**验证**:执行 `supabase secrets list`,确认所需密钥已设置。
 
 ---
 
@@ -221,3 +235,20 @@ supabase secrets set ALLOW_SUBSCRIPTION_SIMULATION=true
 - `everly_private.tier_limits` — 各档功能上限(角色数、会话数、大文件解析、自主互动次数)
 - `everly_private.feature_usage_daily` — 每日功能用量(自主互动/大文件解析)
 - `everly_private.ai_pricing` — AI 按次单价(chat 1 / vision 2 / image 10)
+
+### 「我的」页
+
+按迁移顺序应用 `202611230002_profile_features.sql` 后，App 可读取账户成长与全员公告。Admin Console 的「公告管理」通过现有服务凭据保存、发布及撤下公告。可在测试数据库运行 `supabase/tests/profile_features.sql` 检查账户隔离、积分入账、经验上限与公告可见性。
+
+### 桃心币、送礼与约会剧情
+
+先在测试项目按顺序应用 `202611240001_peach_coin_wallet.sql` 和 `202611240002_peach_companions.sql`，再部署更新后的 `subscription-simulator`。第一条迁移停用旧四档积分包，数据库中的积分发放和流水可继续查询及使用。
+
+测试项目将 `ALLOW_SUBSCRIPTION_SIMULATION` 设为 true 后，使用两个测试账号和同账号下两位恋人验收充值、兑换、赠礼与剧情。可在测试数据库运行 `supabase/tests/peach_coin_wallet.sql` 检查重复提交、跨账户隔离和三种解锁途径。桃心币余额、送礼流水与剧情权益保存在云账户内。恢复备份后，使用同一账号和原角色 ID 读取剧情权益。
+
+
+## 站内邮件与活动公告
+
+应用 `202611240003_operations_messages.sql` 后，macOS 运维台的「邮件与公告」可发布运营消息。邮件的定向名单在同一数据库事务中生成，奖励领取沿用积分与桃心币账本。活动「今日不再弹出」以服务器北京时间和账号为准。
+
+可在测试库运行 `supabase/tests/operations_messages.sql`，检查发信权限、收件范围、双奖励重复领取、活动时间窗与跨日恢复。该 SQL 回滚测试写入。

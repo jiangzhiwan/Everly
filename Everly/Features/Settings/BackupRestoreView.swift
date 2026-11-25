@@ -6,7 +6,7 @@ struct BackupRestoreView: View {
     let beforeRestore: () async -> Void
     let onRestored: () async -> Void
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.everlyClosePage) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var showPicker = false
     @State private var file: URL?
@@ -46,7 +46,7 @@ struct BackupRestoreView: View {
                 form
             }
         }
-        .interactiveDismissDisabled(viewModel.isBusy)
+        .everlyPageBackDisabled(viewModel.isBusy)
         .fileImporter(
             isPresented: $showPicker,
             allowedContentTypes: [UTType(exportedAs: "com.everlyai.encrypted-backup")]
@@ -56,11 +56,11 @@ struct BackupRestoreView: View {
             case .failure: viewModel.fileSelectionFailed()
             }
         }
-        .alert("无法完成操作", isPresented: Binding(
+        .everlyDialog("无法完成操作", isPresented: Binding(
             get: { viewModel.errorMessage != nil },
             set: { if !$0 { viewModel.clearError() } }
         )) {
-            Button("好", action: viewModel.clearError)
+            EverlyDialogAction("好", action: viewModel.clearError)
         } message: {
             Text(viewModel.errorMessage ?? "")
         }

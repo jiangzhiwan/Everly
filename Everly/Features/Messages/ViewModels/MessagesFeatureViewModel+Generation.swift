@@ -9,6 +9,7 @@ extension MessagesFeatureViewModel {
         guard let conversation = try conversationRepository.conversation(id: conversationID) else {
             throw EverlyError.itemNotFound
         }
+        try requireConversationWriteAccess(conversationID)
         onInteractiveWorkStart?()
         switch conversation.kind {
         case .direct:
@@ -50,7 +51,8 @@ extension MessagesFeatureViewModel {
             attachmentIDs: [],
             replacesMessageID: replacingMessageID,
             createdAt: now,
-            updatedAt: now
+            updatedAt: now,
+            usesParagraphBubbles: true
         )
         try persistAndCache(assistant)
 
@@ -175,7 +177,8 @@ extension MessagesFeatureViewModel {
             attachmentIDs: [],
             replacesMessageID: replacingMessageID,
             createdAt: .now,
-            updatedAt: .now
+            updatedAt: .now,
+            usesParagraphBubbles: true
         )
         try persistAndCache(assistant)
         activeAssistantMessageIDs[conversation.id] = assistant.id
@@ -198,7 +201,7 @@ extension MessagesFeatureViewModel {
             lifeDataSummary: await lifeDataSummary,
             documentContext: documentContext?.context
         )
-        let prompt = groupPromptBuilder.messages(context: context)
+        let prompt = ChatReplyParagraphs.applyingInstructions(to: groupPromptBuilder.messages(context: context))
         let request = try await completionRequest(
             configurations: configurations,
             prompt: prompt,
@@ -211,10 +214,7 @@ extension MessagesFeatureViewModel {
         guard try sharedGroupHistory(for: conversation) == history, liveDigest == digest else {
             throw CancellationError()
         }
-        let stream = chatClient.streamCompletion(
-            configuration: request.configuration,
-            messages: request.messages
-        )
+        let stream = try await streamCompletion(request)
         var lastPersistedCharacterCount = 0
 
         for try await delta in stream {
@@ -240,6 +240,7 @@ extension MessagesFeatureViewModel {
         assistant.errorCode = nil
         assistant.updatedAt = .now
         try persistAndCache(assistant)
+        onCompletedReply?(assistant.id, character.id)
         try touchConversation(
             conversationID: conversation.id,
             at: assistant.updatedAt,
@@ -273,6 +274,7 @@ extension MessagesFeatureViewModel {
     /// Checks the recipients again after media preparation or other suspension.
     func validateGroupAudience(_ conversation: EverlyConversation) throws {
         guard conversation.kind == .group else { return }
+        try requireGroupChatAccess()
         guard let live = try conversationRepository.conversation(id: conversation.id), live.kind == .group,
               Set(live.participantIDs) == Set(conversation.participantIDs)
         else { throw CancellationError() }
@@ -280,6 +282,7 @@ extension MessagesFeatureViewModel {
 
     func validateGroupSource(_ message: EverlyMessage, in conversation: EverlyConversation) throws {
         guard conversation.kind == .group else { return }
+        try requireGroupChatAccess()
         let authorized = try conversationRepository.fetchSharedGroupMessages(
             conversationID: conversation.id, participantIDs: Set(conversation.participantIDs), candidateIDs: [message.id]
         )
@@ -331,7 +334,7 @@ extension MessagesFeatureViewModel {
                 documentContext: documentContext?.context,
                 relationship: relationship
             )
-            let prompt = promptBuilder.messages(context: context)
+            let prompt = ChatReplyParagraphs.applyingInstructions(to: promptBuilder.messages(context: context))
             let request = try await completionRequest(
                 configurations: configurations,
                 prompt: prompt,
@@ -341,10 +344,7 @@ extension MessagesFeatureViewModel {
             try validateDocumentChatContext(documentContext)
             guard activeGenerationIDs[conversation.id] == generationID else { throw CancellationError() }
             try validateDirectRelationship(relationship)
-            let stream = chatClient.streamCompletion(
-                configuration: request.configuration,
-                messages: request.messages
-            )
+            let stream = try await streamCompletion(request)
 
             for try await delta in stream {
                 try Task.checkCancellation()
@@ -369,6 +369,7 @@ extension MessagesFeatureViewModel {
             assistant.errorCode = nil
             assistant.updatedAt = .now
             try persistAndCache(assistant)
+            onCompletedReply?(assistant.id, character.id)
             try touchConversation(
                 conversationID: conversation.id,
                 at: assistant.updatedAt,

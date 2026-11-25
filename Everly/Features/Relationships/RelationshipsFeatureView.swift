@@ -6,6 +6,7 @@ struct RelationshipsFeatureView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var viewModel: AppShellViewModel
     let isCharacterLibrary: Bool
+    let tier: SubscriptionTier
     @Environment(\.everlyBackGestureProgress) private var backProgress
     @Environment(\.everlyBackGestureWidth) private var backWidth
     @State private var searchText = ""
@@ -14,6 +15,7 @@ struct RelationshipsFeatureView: View {
     @State private var groupEditor: RelationshipGroupEditorPresentation?
     @State private var deletingGroup: EverlyRelationshipGroup?
     @State private var characterEditor: CharacterEditorPresentation?
+    @State private var appearanceCharacter: PersonSummary?
     @State private var socialCharacter: PersonSummary?
     @State private var isShowingFileImporter = false
     @State private var isShowingURLImporter = false
@@ -39,7 +41,7 @@ struct RelationshipsFeatureView: View {
             }
         }
         .animation(reduceMotion ? nil : EverlyKitMotion.page, value: personPath)
-        .sheet(item: $groupEditor) { presentation in
+        .everlySecondaryPage(item: $groupEditor) { presentation in
             RelationshipGroupEditorSheet(
                 people: viewModel.people,
                 group: presentation.group
@@ -51,7 +53,7 @@ struct RelationshipsFeatureView: View {
                 )
             }
         }
-        .sheet(item: $characterEditor) { presentation in
+        .everlySecondaryPage(item: $characterEditor) { presentation in
             CharacterEditorSheet(
                 viewModel: viewModel.characterManagementFeature,
                 characterID: presentation.characterID,
@@ -64,7 +66,15 @@ struct RelationshipsFeatureView: View {
                 }
             )
         }
-        .sheet(item: $socialCharacter) { person in
+        .everlySecondaryPage(item: $appearanceCharacter) { person in
+            CharacterAppearanceSheet(
+                characterID: person.id, store: viewModel.characterAppearance, account: viewModel.accountSession
+            ) {
+                appearanceCharacter = nil
+                viewModel.openSubscriptionPlans()
+            }
+        }
+        .everlySecondaryPage(item: $socialCharacter) { person in
             CharacterSocialSheet(
                 characterID: person.id, viewModel: viewModel.characterSocialFeature,
                 settings: viewModel.automationSettingsFeature, userName: viewModel.currentUser.name,
@@ -74,12 +84,12 @@ struct RelationshipsFeatureView: View {
                 }
             )
         }
-        .sheet(isPresented: $isShowingURLImporter, onDismiss: presentImportedDraft) {
-            CharacterURLImportSheet(isBusy: viewModel.characterManagementFeature.isBusy) { value in
+        .everlySecondaryPage(isPresented: $isShowingURLImporter, onDismiss: presentImportedDraft) {
+            CharacterURLImportSheet(viewModel: viewModel.characterManagementFeature) { value in
                 await viewModel.characterManagementFeature.importRemoteFile(from: value)
             }
         }
-        .sheet(isPresented: $isShowingArchivedCharacters) {
+        .everlySecondaryPage(isPresented: $isShowingArchivedCharacters) {
             ArchivedCharactersSheet(
                 viewModel: viewModel.characterManagementFeature,
                 onChanged: viewModel.reload
@@ -91,39 +101,37 @@ struct RelationshipsFeatureView: View {
             allowsMultipleSelection: false,
             onCompletion: handleFileImport
         )
-        .confirmationDialog(
+        .everlyDialog(
             "删除这个分组？",
-            isPresented: deletingGroupBinding,
-            titleVisibility: .visible
+            isPresented: deletingGroupBinding
         ) {
-            Button("确认删除分组", role: .destructive) {
+            EverlyDialogAction("确认删除分组", role: .destructive) {
                 deletePendingGroup()
             }
-            Button("取消", role: .cancel) {
+            EverlyDialogAction("取消", role: .cancel) {
                 deletingGroup = nil
             }
         } message: {
             Text("分组会从本机删除，其中的角色仍会保留。")
         }
-        .confirmationDialog(
+        .everlyDialog(
             "永久删除角色？",
-            isPresented: deletingCharacterBinding,
-            titleVisibility: .visible
+            isPresented: deletingCharacterBinding
         ) {
-            Button("仅删除角色", role: .destructive) {
+            EverlyDialogAction("仅删除角色", role: .destructive) {
                 deleteSelectedCharacter(cascadeRelatedData: false)
             }
-            Button("同时删除聊天、记忆、动态和媒体", role: .destructive) {
+            EverlyDialogAction("同时删除聊天、记忆、动态和媒体", role: .destructive) {
                 deleteSelectedCharacter(cascadeRelatedData: true)
             }
-            Button("取消", role: .cancel) {
+            EverlyDialogAction("取消", role: .cancel) {
                 deletingCharacter = nil
             }
         } message: {
             Text("永久删除无法撤销。选择是否一并清理该角色的相关内容。")
         }
-        .alert("无法完成操作", isPresented: operationErrorBinding) {
-            Button("好") {
+        .everlyDialog("无法完成操作", isPresented: operationErrorBinding) {
+            EverlyDialogAction("好") {
                 operationError = nil
                 viewModel.characterManagementFeature.clearError()
             }
@@ -330,6 +338,9 @@ struct RelationshipsFeatureView: View {
                     person: person,
                     relationshipLabel: isCharacterLibrary ? nil : viewModel.relationshipsFeature.confirmedLabel(characterID: person.id),
                     isCharacterLibrary: isCharacterLibrary,
+                    appearance: viewModel.characterAppearance.appearance(for: person.id).visible(to: tier),
+                    onAppearance: { appearanceCharacter = person },
+                    accountSession: viewModel.accountSession,
                     overview: isCharacterLibrary
                         ? nil
                         : relationshipOverview(for: person.id),
@@ -584,7 +595,7 @@ private struct RelationshipGroupEditorSheet: View {
     let group: EverlyRelationshipGroup?
     let onSave: (String, Set<String>) -> Bool
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.everlyClosePage) private var dismiss
     @State private var title: String
     @State private var selectedPersonIDs: Set<String>
 
@@ -678,7 +689,7 @@ private struct RelationshipGroupEditorSheet: View {
             }
             .everlyPageBackground()
             .dismissKeyboardOnTap()
-        .presentationDetents([.medium, .large])
+
     }
 }
 

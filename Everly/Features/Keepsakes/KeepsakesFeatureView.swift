@@ -66,7 +66,7 @@ struct KeepsakesFeatureView: View {
             .scrollIndicators(.hidden)
         }
         .task { viewModel.keepsakesFeature.load() }
-        .sheet(isPresented: detailPresented) {
+        .everlySecondaryPage(isPresented: detailPresented) {
             if let detail = allItems.first(where: { $0.id == detailID }) {
                 SettingsPage(title: "珍藏详情", onBack: { detailID = nil }) {
                     card(detail, isDetail: true)

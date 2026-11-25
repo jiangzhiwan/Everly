@@ -11,7 +11,7 @@ struct SettingsDestinationView: View {
     let localIssuesViewModel: LocalIssuesViewModel
     let backupExportViewModel: BackupExportViewModel
     let backupRestoreViewModel: BackupRestoreViewModel
-    /// Cloud account session; present for the cloudAccount route.
+    /// Cloud session shared by the profile settings and account routes.
     var accountSession: AccountSessionStore?
     let beforeRestore: () async -> Void
     let onRestored: () async -> Void
@@ -64,10 +64,12 @@ struct SettingsDestinationView: View {
         case .personalProfile:
             PersonalProfileSettingsView(
                 viewModel: profileViewModel,
+                account: accountSession,
+                avatarFrame: accountSession?.visibleAppearance.avatarFrame ?? .standard,
                 onSaved: onProfileSaved,
                 onBack: onBack
             )
-        case .cloudAccount:
+        case .cloudAccount, .subscriptionPlans, .creditStatement:
             if let accountSession {
                 CloudAccountView(
                     store: accountSession,
@@ -76,6 +78,8 @@ struct SettingsDestinationView: View {
             } else {
                 EverlyProgressView()
             }
+        case .achievements, .announcements, .companionAlarms, .settingsIndex, .peachCoinStore:
+            EmptyView()
         case .modelServices:
             ModelServicesSettingsView(viewModel: modelServicesViewModel, onBack: onBack)
         case .display:

@@ -6,3 +6,4 @@
 "NSCalendarsFullAccessUsageDescription" = "用於讀取你授權的近期行程時間與標題。";
 "NSHealthShareUsageDescription" = "用於讀取你授權的當天步數、睡眠與運動摘要。";
 "NSLocalNetworkUsageDescription" = "用於連接你區域網路內的模型服務。";
+"NSAlarmKitUsageDescription" = "允許 Everly 在你設定的時間響鈴。";

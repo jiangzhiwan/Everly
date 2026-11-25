@@ -209,7 +209,7 @@ struct FullScreenChatImageView: View {
 struct ImageGenerationPromptSheet: View {
     let onGenerate: (String) async -> Bool
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.everlyClosePage) private var dismiss
     @State private var prompt = ""
     @State private var isSubmitting = false
 
@@ -239,8 +239,8 @@ struct ImageGenerationPromptSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium])
-        .interactiveDismissDisabled(isSubmitting)
+
+        .everlyPageBackDisabled(isSubmitting)
     }
 
     private var trimmedPrompt: String {

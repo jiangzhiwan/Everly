@@ -20,6 +20,7 @@ struct UITestingChatCompletionClient: ChatCompletionStreaming, Sendable {
         case success
         case failure
         case suspended
+        case scrolling
         case characterDraft
     }
 
@@ -38,7 +39,23 @@ struct UITestingChatCompletionClient: ChatCompletionStreaming, Sendable {
                 continuation.yield("测试回复")
                 continuation.finish()
             case .suspended:
+                continuation.yield("（他抬眼看着你）第一句已经发出。")
+                continuation.yield("第二句也到了！\n")
+                continuation.yield("\n")
                 continuation.yield("群聊部分回复")
+            case .scrolling:
+                let task = Task {
+                    do {
+                        for index in 1...60 {
+                            continuation.yield("流式测试第 \(index) 段。\n\n")
+                            try await Task.sleep(for: .milliseconds(240))
+                        }
+                        continuation.finish()
+                    } catch {
+                        continuation.finish(throwing: error)
+                    }
+                }
+                continuation.onTermination = { _ in task.cancel() }
             case .characterDraft:
                 let revising = messages.last?.content.contains("Fixture Librarian") == true
                 continuation.yield(revising

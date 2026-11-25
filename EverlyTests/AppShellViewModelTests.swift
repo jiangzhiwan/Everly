@@ -247,6 +247,20 @@ final class AppShellViewModelTests: XCTestCase {
         )
     }
 
+    func testFreeAccountCannotStartLiveCall() throws {
+        let authorization = AppShellDeferredMicrophone()
+        let fixture = try makeFixture(microphoneAccessAuthorizer: authorization, subscriptionTier: .free)
+        defer { fixture.cleanup() }
+        let viewModel = AppShellViewModel(dependencies: fixture.dependencies)
+        let conversationID = try openVoiceCallConversation(in: viewModel, fixture: fixture)
+
+        viewModel.startVoiceCall(conversationID: conversationID)
+
+        XCTAssertNil(viewModel.voiceCallTitle)
+        XCTAssertEqual(authorization.pendingCount, 0)
+        XCTAssertEqual(viewModel.presentedError, SubscriptionFeature.voiceCall.localizedDescription)
+    }
+
     func testCallWaitsForActiveSceneAfterMicrophoneGrant() async throws {
         let authorization = AppShellDeferredMicrophone()
         let audio = TestCallAudio()
@@ -325,7 +339,8 @@ final class AppShellViewModelTests: XCTestCase {
         chatCompletion: any ChatCompletionStreaming = UITestingChatCompletionClient(behavior: .success),
         voiceRecorder: (any VoiceRecording)? = nil,
         microphoneAccessAuthorizer: any MicrophoneAccessAuthorizing = MicrophoneAccessService(),
-        voiceCallAudio: (any VoiceCallAudio)? = nil
+        voiceCallAudio: (any VoiceCallAudio)? = nil,
+        subscriptionTier: SubscriptionTier = .ultra
     ) throws -> TestFixture {
         let rootURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("EverlyTests-\(UUID().uuidString)", isDirectory: true)
@@ -336,7 +351,8 @@ final class AppShellViewModelTests: XCTestCase {
                 chatCompletion: chatCompletion,
                 microphoneAccessAuthorizer: microphoneAccessAuthorizer,
                 voiceRecorder: voiceRecorder,
-                voiceCallAudio: voiceCallAudio
+                voiceCallAudio: voiceCallAudio,
+                accountSession: AccountSessionStore(fixtureTier: subscriptionTier)
             ),
             rootURL: rootURL
         )

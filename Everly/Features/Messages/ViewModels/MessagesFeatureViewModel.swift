@@ -13,6 +13,7 @@ final class MessagesFeatureViewModel {
     let chatContentDeletionRepository: any ChatContentDeletionRepository
     let chatMediaMessageRepository: any ChatMediaMessageRepository
     let documentAttachmentRepository: any DocumentAttachmentRepository
+    var onCompletedReply: ((String, String) -> Void)?
     let documentImportService: any DocumentImporting
     let documentExcerptSelector: DocumentExcerptSelector
     let mediaStore: any MediaStoring
@@ -21,6 +22,7 @@ final class MessagesFeatureViewModel {
     let confirmedRelationships: any ConfirmedRelationshipRepository
     let profileRepository: any ProfileRepository
     let modelConfigurationRepository: any ModelConfigurationRepository
+    let cloudAI: (any CloudChatServing)?
     let chatClient: any ChatCompletionStreaming
     let imageGenerator: any ImageGenerating
     let imageService: any ChatImageHandling
@@ -77,6 +79,7 @@ final class MessagesFeatureViewModel {
     var generationErrors: [String: String] = [:]
     var voiceErrors: [String: String] = [:]
     var insightRevision = 0
+    var hasGroupChatAccess: @MainActor () -> Bool = { true }
 
     init(
         conversationRepository: any ConversationRepository,
@@ -90,6 +93,7 @@ final class MessagesFeatureViewModel {
         modelConfigurationRepository: any ModelConfigurationRepository,
         chatClient: any ChatCompletionStreaming,
         imageGenerator: any ImageGenerating = OpenAICompatibleImageGenerator(),
+        cloudAI: (any CloudChatServing)? = nil,
         imageService: any ChatImageHandling,
         audioService: (any ChatAudioHandling)? = nil,
         documentAttachmentRepository: (any DocumentAttachmentRepository)? = nil,
@@ -122,6 +126,7 @@ final class MessagesFeatureViewModel {
         self.confirmedRelationships = confirmedRelationships
         self.profileRepository = profileRepository
         self.modelConfigurationRepository = modelConfigurationRepository
+        self.cloudAI = cloudAI
         self.chatClient = chatClient
         self.imageGenerator = imageGenerator
         self.imageService = imageService
@@ -286,7 +291,19 @@ final class MessagesFeatureViewModel {
         return conversation.id
     }
 
+    func requireGroupChatAccess() throws {
+        guard hasGroupChatAccess() else { throw SubscriptionFeature.groupChat }
+    }
+
+    func requireConversationWriteAccess(_ conversationID: String) throws {
+        guard !hasGroupChatAccess() else { return }
+        if try conversationRepository.conversation(id: conversationID)?.kind == .group {
+            throw SubscriptionFeature.groupChat
+        }
+    }
+
     func createGroup(participants: [PersonSummary]) throws -> String {
+        try requireGroupChatAccess()
         let participantIDs = uniqueIDs(participants.map(\.id))
         guard participantIDs.count >= 2 else {
             throw EverlyError.invalidInput(AppLocalization.string("群聊至少需要两名角色。"))
@@ -340,6 +357,7 @@ final class MessagesFeatureViewModel {
         conversationID: String,
         settings: GroupConversationSettings
     ) throws {
+        try requireGroupChatAccess()
         guard var conversation = try conversationRepository.conversation(id: conversationID),
               conversation.kind == .group else {
             throw EverlyError.itemNotFound
@@ -377,7 +395,8 @@ final class MessagesFeatureViewModel {
         rebuildPresentation()
     }
 
-    func sendMessage(_ text: String, conversationID: String, user: PersonSummary) throws {
+    func sendMessage(_ text: String, conversationID: String, user: PersonSummary, stableMessageID: String? = nil, peachGiftID: Int? = nil) throws {
+        try requireConversationWriteAccess(conversationID)
         let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedText.isEmpty else { return }
         guard let conversation = try conversationRepository.conversation(id: conversationID) else {
@@ -385,26 +404,43 @@ final class MessagesFeatureViewModel {
         }
 
         try prepareHistory(conversationID: conversationID)
+        if let stableMessageID {
+            let history = try conversationRepository.fetchMessages(conversationID: conversationID)
+            if var existing = history.first(where: { $0.id == stableMessageID }) {
+                if existing.status != .sent {
+                    existing.status = .sent
+                    try persistAndCache(existing)
+                }
+                if history.last?.id == stableMessageID, !isGenerating(conversationID: conversationID) {
+                    try updateConversation(conversation, activityDate: existing.createdAt, marksRead: true)
+                    try startResponseGeneration(conversationID: conversationID, replacingMessageID: nil)
+                }
+                return
+            }
+        }
         cancelConversationTasks(conversationID: conversationID)
         generationErrors[conversationID] = nil
         let now = Date.now
         var userMessage = EverlyMessage(
-            id: UUID().uuidString,
+            id: stableMessageID ?? UUID().uuidString,
             conversationID: conversationID,
             senderID: user.id,
             senderName: user.name,
             role: .user,
             text: trimmedText,
-            status: .sending,
+            status: stableMessageID == nil ? .sending : .sent,
             errorCode: nil,
             attachmentIDs: [],
             replacesMessageID: nil,
             createdAt: now,
-            updatedAt: now
+            updatedAt: now,
+            peachGiftID: peachGiftID
         )
         try persistAndCache(userMessage)
-        userMessage.status = .sent
-        try persistAndCache(userMessage)
+        if stableMessageID == nil {
+            userMessage.status = .sent
+            try persistAndCache(userMessage)
+        }
         try updateConversation(conversation, activityDate: now, marksRead: true)
 
         try startResponseGeneration(conversationID: conversationID, replacingMessageID: nil)
@@ -417,6 +453,7 @@ final class MessagesFeatureViewModel {
         conversationID: String,
         user: PersonSummary
     ) async throws {
+        try requireConversationWriteAccess(conversationID)
         let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedText.isEmpty || !images.isEmpty else { return }
         if forceImageGeneration, trimmedText.isEmpty {
@@ -480,6 +517,7 @@ final class MessagesFeatureViewModel {
         _ event: ChatEvent, title: String, images: [PendingChatImage],
         conversationID: String, user: PersonSummary
     ) async throws {
+        try requireConversationWriteAccess(conversationID)
         guard let title = ChatEvent.normalizedTitle(title) else {
             throw EverlyError.invalidInput(AppLocalization.string("请输入不超过 200 字的事件标题。"))
         }
@@ -494,6 +532,7 @@ final class MessagesFeatureViewModel {
         let attachments = try await storeUserImages(images, messageID: messageID)
         do {
             try Task.checkCancellation()
+            try validateGroupAudience(conversation)
             let now = Date.now
             let message = EverlyMessage(
                 id: messageID, conversationID: conversationID, senderID: user.id, senderName: user.name,
@@ -536,6 +575,7 @@ final class MessagesFeatureViewModel {
     }
 
     func retryFailedResponse(messageID: String, conversationID: String) throws {
+        try requireConversationWriteAccess(conversationID)
         guard let message = storedMessage(id: messageID, conversationID: conversationID),
               message.role == .assistant,
               message.status == .failed else {
@@ -554,6 +594,7 @@ final class MessagesFeatureViewModel {
     }
 
     func regenerateResponse(messageID: String, conversationID: String) async throws {
+        try requireConversationWriteAccess(conversationID)
         guard let message = storedMessage(id: messageID, conversationID: conversationID),
               message.role == .assistant else {
             throw EverlyError.itemNotFound
@@ -591,6 +632,7 @@ final class MessagesFeatureViewModel {
         text: String,
         conversationID: String
     ) async throws {
+        try requireConversationWriteAccess(conversationID)
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw EverlyError.invalidInput(AppLocalization.string("消息不能为空。"))
@@ -805,6 +847,7 @@ final class MessagesFeatureViewModel {
     }
 
     func userMessage(for error: Error) -> String {
+        if error is SupabaseError, let cloudAI { return cloudAI.friendlyMessage(for: error) }
         if let localizedError = error as? LocalizedError,
            let description = localizedError.errorDescription {
             return description

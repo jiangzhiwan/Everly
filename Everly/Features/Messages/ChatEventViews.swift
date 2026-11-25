@@ -50,7 +50,7 @@ struct ChatEventComposerSheet: View {
     let imageCount: Int
     let onSend: (ChatEvent, String) async throws -> Void
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.everlyClosePage) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var kind: ChatEvent.Kind = .birthday
     @State private var title = ""

@@ -37,6 +37,7 @@ extension MessagesFeatureViewModel {
         conversationID: String,
         user: PersonSummary
     ) async throws {
+        try requireConversationWriteAccess(conversationID)
         onInteractiveWorkStart?()
         cancelConversationTasks(conversationID: conversationID)
         let taskID = UUID()

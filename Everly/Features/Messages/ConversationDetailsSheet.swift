@@ -18,7 +18,7 @@ struct ConversationDetailsSheet: View {
     let conversation: ConversationSummary
     let participants: [PersonSummary]
     let availableParticipants: [PersonSummary]
-    let groupSettings: GroupConversationSettings?
+    @State private var groupSettings: GroupConversationSettings?
     let relationshipAnniversary: Date?
     let onOpenRelationship: (() -> Void)?
     let onTogglePin: () -> Void
@@ -27,7 +27,7 @@ struct ConversationDetailsSheet: View {
     let onClear: () -> Void
     let onDelete: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.everlyClosePage) private var dismiss
     @State private var isEditingGroup = false
     @State private var showsUnsupportedNotice = false
     @State private var voiceReplyMode: VoiceReplyMode
@@ -48,7 +48,7 @@ struct ConversationDetailsSheet: View {
         self.conversation = conversation
         self.participants = participants
         self.availableParticipants = availableParticipants
-        self.groupSettings = groupSettings
+        _groupSettings = State(initialValue: groupSettings)
         self.relationshipAnniversary = relationshipAnniversary
         self.onOpenRelationship = onOpenRelationship
         self.onTogglePin = onTogglePin
@@ -165,21 +165,19 @@ struct ConversationDetailsSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
-        // The unsupported notice is presented by the sheet itself: an alert
-        // attached to the page behind the sheet is suppressed while the sheet
-        // is visible on current iOS releases.
-        .alert("无法完成操作", isPresented: $showsUnsupportedNotice) {
-            Button("好") { showsUnsupportedNotice = false }
+
+        .everlyDialog("无法完成操作", isPresented: $showsUnsupportedNotice) {
+            EverlyDialogAction("好") { showsUnsupportedNotice = false }
         } message: {
             Text("暂不支持")
         }
-        .sheet(isPresented: $isEditingGroup) {
+        .everlySecondaryPage(isPresented: $isEditingGroup) {
             if let groupSettings {
                 GroupConversationSettingsSheet(
                     settings: groupSettings,
                     availableParticipants: availableParticipants
                 ) { updatedSettings in
+                    self.groupSettings = updatedSettings
                     onUpdateGroup(updatedSettings)
                     isEditingGroup = false
                 }
@@ -215,7 +213,7 @@ private struct GroupConversationSettingsSheet: View {
     let availableParticipants: [PersonSummary]
     let onSave: (GroupConversationSettings) -> Void
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.everlyClosePage) private var dismiss
     @State private var draft: GroupConversationSettings
     @State private var editMode: EditMode = .inactive
 
@@ -262,7 +260,9 @@ private struct GroupConversationSettingsSheet: View {
                                             .foregroundStyle(EverlyTheme.blue)
                                     }
                                 }
+                                .contentShape(Rectangle())
                             }
+                            .accessibilityAddTraits(draft.selectedResponderID == participant.id ? .isSelected : [])
                             .accessibilityIdentifier("group.responder.\(participant.id)")
                         }
                     }
@@ -312,6 +312,7 @@ private struct GroupConversationSettingsSheet: View {
                     Text("群聊至少保留两名角色，回复顺序与这里一致。")
                 }
             }
+            .contentMargins(.top, EverlyMetrics.topBarHeight, for: .scrollContent)
             .environment(\.editMode, $editMode)
             .scrollContentBackground(.hidden)
             .everlyPageBackground()
@@ -342,7 +343,7 @@ private struct GroupConversationSettingsSheet: View {
                 }
             }
         }
-        .presentationDetents([.large])
+
     }
 
     private var selectedParticipants: [PersonSummary] {

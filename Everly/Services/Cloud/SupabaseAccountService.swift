@@ -2,6 +2,11 @@ import Foundation
 
 /// Account state returned by `get_my_account_state()` in one round trip.
 struct EverlyAccountState: Decodable, Sendable, Equatable {
+    func tier(at date: Date) -> SubscriptionTier {
+        if let expiration = subscription.periodEnd, expiration <= date { return .free }
+        return access.tier
+    }
+
     struct Access: Decodable, Sendable, Equatable {
         let effectiveTier: String
         let source: String
@@ -34,6 +39,7 @@ struct EverlyAccountState: Decodable, Sendable, Equatable {
 
         var isActive: Bool {
             plan != SubscriptionTier.free.rawValue && (status == "active" || status == "trialing")
+                && (periodEnd.map { $0 > .now } ?? true)
         }
 
         func matches(_ product: EverlyStoreProduct) -> Bool {
@@ -74,12 +80,14 @@ struct EverlyAccountState: Decodable, Sendable, Equatable {
     let access: Access
     let subscription: Subscription
     let credits: Credits
+    let peachCoinBalance: Int64?
     let limits: TierLimits
     let pricing: [String: Int64]
     let usageToday: UsageToday
 
     enum CodingKeys: String, CodingKey {
         case access, subscription, credits, limits, pricing
+        case peachCoinBalance = "peach_coin_balance"
         case usageToday = "usage_today"
     }
 }
@@ -95,10 +103,10 @@ enum SubscriptionTier: String, CaseIterable, Identifiable, Sendable, Comparable 
 
     var displayName: String {
         switch self {
-        case .free: AppLocalization.string("Free")
-        case .base: AppLocalization.string("Base")
-        case .pro: AppLocalization.string("Pro")
-        case .ultra: AppLocalization.string("Ultra")
+        case .free: AppLocalization.string("免费")
+        case .base: AppLocalization.string("信笺")
+        case .pro: AppLocalization.string("花笺")
+        case .ultra: AppLocalization.string("烫金笺")
         }
     }
 
@@ -120,6 +128,7 @@ struct EverlyStoreProduct: Identifiable, Hashable, Sendable {
     enum Kind: Hashable, Sendable {
         case subscription(tier: SubscriptionTier, interval: BillingInterval)
         case credits(amount: Int64)
+        case peachCoins(amount: Int64)
     }
 
     enum BillingInterval: String, CaseIterable, Decodable, Hashable, Sendable {
@@ -172,17 +181,48 @@ struct EverlyCreditStatementEntry: Decodable, Identifiable, Sendable, Equatable 
             return capabilityName
         case "expiration": return AppLocalization.string("积分过期")
         case "refund": return AppLocalization.string("退款")
+        case "daily_login_reward": return AppLocalization.string("每日登录奖励")
         case "signup_bonus": return AppLocalization.string("注册赠送")
         case "subscription_grant": return AppLocalization.string("订阅赠送")
+        case "grant" where reference.hasPrefix("peach-exchange:"): return AppLocalization.string("兑换积分")
         case "purchase": return AppLocalization.string("积分充值")
-        case "grant": return AppLocalization.string("积分发放")
+        case "grant": return AppLocalization.string(reference.hasPrefix("achievement:") ? "成就奖励" : "积分发放")
         default: return AppLocalization.string("调整")
         }
     }
 }
 
+struct DailyLoginRewardStatus: Decodable, Equatable, Sendable {
+    let day: String
+    let amount: Int64
+    let claimed: Bool
+    let resetInSeconds: Double
+
+    enum CodingKeys: String, CodingKey {
+        case day, amount, claimed
+        case resetInSeconds = "reset_in_seconds"
+    }
+}
+
+struct DailyLoginRewardReceipt: Decodable, Sendable {
+    let status: DailyLoginRewardStatus
+    let grantedAmount: Int64
+    let accountState: EverlyAccountState?
+
+    enum CodingKeys: String, CodingKey {
+        case status
+        case grantedAmount = "granted_amount"
+        case accountState = "account_state"
+    }
+}
+
 protocol SupabaseAccountServicing: Sendable {
+    func dailyLoginReward(accessToken: String) async throws -> DailyLoginRewardStatus
+    func claimDailyLoginReward(day: String, accessToken: String) async throws -> DailyLoginRewardReceipt
     func accountState(accessToken: String) async throws -> EverlyAccountState
+    func peachCompanion(id: UUID, action: String, item: Int?, key: UUID?, accessToken: String) async throws -> PeachCompanionProgress
+    func peachCoinBalance(accessToken: String) async throws -> Int64
+    func exchangePeachCoins(amount: Int64, eventKey: String, accessToken: String) async throws -> PeachCoinExchangeReceipt
     func userUID(accessToken: String) async throws -> Int?
     func creditStatement(
         direction: String, limit: Int, before: Date?, accessToken: String
@@ -193,9 +233,20 @@ protocol SupabaseAccountServicing: Sendable {
         billingInterval: String?,
         accessToken: String
     ) async throws -> EverlyAccountState
+    func buyPeachCoinPack(productCode: String, eventKey: String, accessToken: String) async throws -> Int64
     /// Cancels auto-renewal at period end.
     func cancelSubscriptionAtPeriodEnd(accessToken: String) async throws -> EverlyAccountState
     func deleteAccount(email: String, accessToken: String) async throws
+}
+
+struct PeachCoinExchangeReceipt: Decodable, Sendable, Equatable {
+    let peachCoinBalance: Int64
+    let creditsAdded: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case peachCoinBalance = "peach_coin_balance"
+        case creditsAdded = "credits_added"
+    }
 }
 
 final class SupabaseAccountService: SupabaseAccountServicing {
@@ -207,12 +258,14 @@ final class SupabaseAccountService: SupabaseAccountServicing {
 
     // MARK: - REST RPC
 
-    private func rpc(
+    func rpc(
         _ name: String,
         arguments: [String: Any?],
-        accessToken: String
+        accessToken: String,
+        timeout: TimeInterval? = nil
     ) async throws -> Data {
         var request = URLRequest(url: SupabaseConfiguration.restBaseURL.appendingPathComponent("rpc/\(name)"))
+        if let timeout { request.timeoutInterval = timeout }
         request.httpMethod = "POST"
         request.setValue(SupabaseConfiguration.anonKey, forHTTPHeaderField: "apikey")
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "authorization")
@@ -230,6 +283,16 @@ final class SupabaseAccountService: SupabaseAccountServicing {
 
     // MARK: - SupabaseAccountServicing
 
+    func dailyLoginReward(accessToken: String) async throws -> DailyLoginRewardStatus {
+        let data = try await rpc("get_my_daily_login_reward", arguments: [:], accessToken: accessToken)
+        return try JSONDecoder.everly.decode(DailyLoginRewardStatus.self, from: data)
+    }
+
+    func claimDailyLoginReward(day: String, accessToken: String) async throws -> DailyLoginRewardReceipt {
+        let data = try await rpc("claim_my_daily_login_reward", arguments: ["p_day": day], accessToken: accessToken)
+        return try JSONDecoder.everly.decode(DailyLoginRewardReceipt.self, from: data)
+    }
+
     func userUID(accessToken: String) async throws -> Int? {
         let data = try await rpc("get_my_uid", arguments: [:], accessToken: accessToken)
         return try JSONDecoder().decode(Int?.self, from: data)
@@ -239,6 +302,36 @@ final class SupabaseAccountService: SupabaseAccountServicing {
         let data = try await rpc("get_my_account_state", arguments: [:], accessToken: accessToken)
         do {
             return try JSONDecoder.everly.decode(EverlyAccountState.self, from: data)
+        } catch {
+            throw SupabaseError.invalidResponse
+        }
+    }
+
+    func peachCompanion(id: UUID, action: String, item: Int?, key: UUID?, accessToken: String) async throws -> PeachCompanionProgress {
+        var arguments: [String: Any?] = ["p_companion": id.uuidString, "p_action": action]
+        if let item { arguments["p_item"] = item }
+        if let key { arguments["p_key"] = key.uuidString }
+        let data = try await rpc("my_peach_companion", arguments: arguments, accessToken: accessToken)
+        return try JSONDecoder().decode(PeachCompanionProgress.self, from: data)
+    }
+
+    func peachCoinBalance(accessToken: String) async throws -> Int64 {
+        let data = try await rpc("get_my_peach_coin_balance", arguments: [:], accessToken: accessToken)
+        do {
+            return try JSONDecoder().decode(PeachCoinBalanceResponse.self, from: data).balance
+        } catch {
+            throw SupabaseError.invalidResponse
+        }
+    }
+
+    func exchangePeachCoins(
+        amount: Int64, eventKey: String, accessToken: String
+    ) async throws -> PeachCoinExchangeReceipt {
+        let data = try await rpc("exchange_my_peach_coins", arguments: [
+            "p_amount": amount, "p_event_key": eventKey
+        ], accessToken: accessToken)
+        do {
+            return try JSONDecoder().decode(PeachCoinExchangeReceipt.self, from: data)
         } catch {
             throw SupabaseError.invalidResponse
         }
@@ -281,6 +374,19 @@ final class SupabaseAccountService: SupabaseAccountServicing {
         return state
     }
 
+    func buyPeachCoinPack(productCode: String, eventKey: String, accessToken: String) async throws -> Int64 {
+        let data = try await simulatorData(
+            action: "peach_coin_checkout",
+            body: ["product_code": productCode, "event_key": eventKey],
+            accessToken: accessToken
+        )
+        do {
+            return try JSONDecoder().decode(PeachCoinBalanceResponse.self, from: data).balance
+        } catch {
+            throw SupabaseError.invalidResponse
+        }
+    }
+
     func cancelSubscriptionAtPeriodEnd(accessToken: String) async throws -> EverlyAccountState {
         try await simulatorCall(
             action: "cancel_at_period_end",
@@ -309,6 +415,19 @@ final class SupabaseAccountService: SupabaseAccountServicing {
         body: [String: Any?],
         accessToken: String
     ) async throws -> EverlyAccountState {
+        let data = try await simulatorData(action: action, body: body, accessToken: accessToken)
+        do {
+            return try JSONDecoder.everly.decode(EverlyAccountState.self, from: data)
+        } catch {
+            throw SupabaseError.invalidResponse
+        }
+    }
+
+    private func simulatorData(
+        action: String,
+        body: [String: Any?],
+        accessToken: String
+    ) async throws -> Data {
         var request = URLRequest(url: SupabaseConfiguration.functionURL("subscription-simulator"))
         request.httpMethod = "POST"
         request.setValue(SupabaseConfiguration.anonKey, forHTTPHeaderField: "apikey")
@@ -318,16 +437,16 @@ final class SupabaseAccountService: SupabaseAccountServicing {
         for (key, value) in body {
             payload[key] = value
         }
-        payload["event_key"] = UUID().uuidString
+        if body["event_key"] == nil { payload["event_key"] = UUID().uuidString }
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
         let result = try await transport.send(request)
         guard result.succeeded else { throw decodeError(result) }
-        do {
-            return try JSONDecoder.everly.decode(EverlyAccountState.self, from: result.data)
-        } catch {
-            throw SupabaseError.invalidResponse
-        }
+        return result.data
     }
+}
+
+private struct PeachCoinBalanceResponse: Decodable {
+    let balance: Int64
 }
 
 extension JSONDecoder {
@@ -335,7 +454,17 @@ extension JSONDecoder {
     /// models; dates arrive as ISO 8601.
     static let everly: JSONDecoder = {
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let value = try container.decode(String.self)
+            if let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value) {
+                return date
+            }
+            if let date = try? Date.ISO8601FormatStyle().parse(value) {
+                return date
+            }
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid ISO 8601 timestamp")
+        }
         return decoder
     }()
 }

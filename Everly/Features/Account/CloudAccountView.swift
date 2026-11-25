@@ -1,3 +1,4 @@
+import EverlyKit
 import SwiftUI
 
 /// Account page shown from the profile area when signed in: identity,
@@ -6,10 +7,18 @@ struct CloudAccountView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var store: AccountSessionStore
     let onBack: () -> Void
+    private let initialSection: AccountSection
 
     @State private var statement: [EverlyCreditStatementEntry] = []
     @State private var isLoadingStatement = false
-    @State private var section: AccountSection = .overview
+    @State private var section: AccountSection
+
+    init(store: AccountSessionStore, section: AccountSection = .overview, onBack: @escaping () -> Void) {
+        self.store = store
+        initialSection = section
+        self.onBack = onBack
+        _section = State(initialValue: section)
+    }
 
     enum AccountSection: String, CaseIterable, Identifiable {
         case overview, store, statement
@@ -28,13 +37,7 @@ struct CloudAccountView: View {
     var body: some View {
         // Secondary page chrome: back button and title share the top bar, so
         // no dead hamburger control is rendered above the content.
-        SettingsPage(title: "云端账户", onBack: onBack) {
-            EverlySegmentedControl(
-                selection: $section,
-                items: AccountSection.allCases,
-                title: { $0.title }
-            )
-
+        SettingsPage(title: section == .overview ? "云端账户" : section.title, onBack: handleBack) {
             ZStack {
                 Group {
                     switch section {
@@ -51,11 +54,24 @@ struct CloudAccountView: View {
             }
             .animation(reduceMotion ? nil : EverlyKitMotion.page, value: section)
         }
-        .task(id: section) {
-            guard section == .statement, statement.isEmpty, !isLoadingStatement else { return }
+        .task { await store.refreshAccountData() }
+        .task(id: section == .statement ? store.dailyRewardStatementRevision : nil) {
+            guard section == .statement else { return }
             isLoadingStatement = true
-            statement = await store.loadCreditStatement()
+            let updated = await store.loadCreditStatement()
+            guard !Task.isCancelled else { return }
+            statement = updated
             isLoadingStatement = false
+        }
+    }
+
+    private func handleBack() {
+        guard section != initialSection else {
+            onBack()
+            return
+        }
+        withAnimation(reduceMotion ? nil : EverlyKitMotion.page) {
+            section = .overview
         }
     }
 
@@ -64,29 +80,77 @@ struct CloudAccountView: View {
     private var overviewSection: some View {
         VStack(spacing: EverlyMetrics.sectionSpacing) {
             identityCard
+            accountNavigationCard
+            appearanceCard
             creditsCard
             limitsCard
             accountActionsCard
         }
     }
 
+    private var accountNavigationCard: some View {
+        VStack(spacing: 0) {
+            accountNavigationRow(.store, icon: "crown")
+            SettingsDivider()
+            accountNavigationRow(.statement, icon: "list.bullet.rectangle")
+        }
+        .padding(.horizontal, 16)
+        .everlySurface()
+    }
+
+    private func accountNavigationRow(_ destination: AccountSection, icon: String) -> some View {
+        Button {
+            withAnimation(reduceMotion ? nil : EverlyKitMotion.page) {
+                section = destination
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .foregroundStyle(EverlyTheme.rose)
+                Text(destination.title)
+                    .foregroundStyle(EverlyTheme.textPrimary)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EverlyTheme.textSecondary)
+            }
+            .contentShape(Rectangle())
+            .padding(.vertical, 14)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(destination == .store ? "cloudAccount.openStore" : "cloudAccount.openStatement")
+    }
+
     private var identityCard: some View {
         VStack(spacing: 10) {
-            UserAvatarView(
-                data: nil,
-                shortName: avatarShortName,
-                size: 64
-            )
-            Text(store.cloudProfile?.nickname ?? store.userEmail ?? "")
+            accountAvatar
+                .overlay {
+                    UserAvatarFrameOverlay(style: store.visibleAppearance.avatarFrame, size: 64)
+                }
+            if store.isSyncingAvatar {
+                EverlyProgressView().frame(height: 18)
+            }
+            if let message = store.avatarSyncMessage {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(EverlyTheme.textSecondary)
+                    .multilineTextAlignment(.center)
+                EverlyButton(role: .quiet) {
+                    Task { await store.retryAvatarSync() }
+                } label: {
+                    Text("重试头像同步")
+                }
+            }
+            Text(displayNickname)
                 .font(.headline.weight(.bold))
-                .foregroundStyle(EverlyTheme.textPrimary)
+                .foregroundStyle(store.visibleAppearance.goldNickname ? EverlyKitTheme.goldThread : EverlyTheme.textPrimary)
             Text(store.userEmail ?? "")
                 .font(.caption)
                 .foregroundStyle(EverlyTheme.textSecondary)
             if let uid = store.userUID {
                 Text(verbatim: "UID \(uid)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(EverlyTheme.textSecondary)
+                    .foregroundStyle(store.visibleAppearance.goldUID ? EverlyKitTheme.goldThread : EverlyTheme.textSecondary)
                     .textSelection(.enabled)
                     .accessibilityIdentifier("cloudAccount.uid")
             }
@@ -97,16 +161,88 @@ struct CloudAccountView: View {
         .everlySurface(tint: EverlyTheme.roseSoft, radius: 14)
     }
 
-    private var avatarShortName: String {
-        let nickname = store.cloudProfile?.nickname ?? store.userEmail ?? "E"
-        return String(nickname.prefix(1))
+    private var accountAvatar: some View {
+        UserAvatarView(data: store.visibleCloudAvatarData, shortName: String(displayNickname.prefix(1)), size: 64)
+    }
+
+    private var displayNickname: String {
+        store.cloudNickname.isEmpty ? AppLocalization.string("你") : store.cloudNickname
+    }
+
+    private var appearanceCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(AppLocalization.string("账户装扮"), systemImage: "sparkles")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(EverlyTheme.textPrimary)
+
+            if SubscriptionFeature.avatarFrame.isAvailable(to: store.effectiveTier) {
+                HStack {
+                    Text(SubscriptionFeature.avatarFrame.title)
+                    Spacer()
+                    Picker(SubscriptionFeature.avatarFrame.title, selection: appearanceSelection(\.avatarFrame)) {
+                        ForEach(AccountAppearance.AvatarFrame.allCases, id: \.self) { style in
+                            Text(style.title).tag(style)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .accessibilityIdentifier("cloudAccount.appearance.avatarFrame")
+                }
+            } else {
+                appearanceUpgradeButton(.avatarFrame)
+                    .accessibilityIdentifier("cloudAccount.appearance.avatarFrameLocked")
+            }
+
+            if SubscriptionFeature.goldIdentity.isAvailable(to: store.effectiveTier) {
+                Toggle("昵称使用金丝线色", isOn: appearanceSelection(\.goldNickname))
+                    .accessibilityIdentifier("cloudAccount.appearance.goldNickname")
+                Toggle("UID 使用金丝线色", isOn: appearanceSelection(\.goldUID))
+                    .accessibilityIdentifier("cloudAccount.appearance.goldUID")
+            } else {
+                appearanceUpgradeButton(.goldIdentity)
+                    .accessibilityIdentifier("cloudAccount.appearance.goldIdentityLocked")
+            }
+        }
+        .font(.subheadline)
+        .padding(16)
+        .everlySurface()
+    }
+
+    private func appearanceSelection<Value>(_ field: WritableKeyPath<AccountAppearance, Value>) -> Binding<Value> {
+        Binding {
+            store.visibleAppearance[keyPath: field]
+        } set: { value in
+            store.setAppearance(field, to: value)
+        }
+    }
+
+    private func appearanceUpgradeButton(_ feature: SubscriptionFeature) -> some View {
+        Button {
+            section = .store
+        } label: {
+            HStack {
+                Label(feature.localizedDescription, systemImage: "lock")
+                    .multilineTextAlignment(.leading)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(EverlyTheme.textSecondary)
     }
 
     @ViewBuilder
     private var tierBadge: some View {
         HStack(spacing: 6) {
-            Image(systemName: "crown.fill")
-                .font(.caption2)
+            if let artwork = AccountArtwork(tier: store.effectiveTier) {
+                artwork.icon(size: 28)
+            } else {
+                Image(systemName: "crown.fill").font(.caption2).accessibilityHidden(true)
+            }
             Text(store.effectiveTier.displayName)
                 .font(.footnote.weight(.semibold))
         }
@@ -128,14 +264,23 @@ struct CloudAccountView: View {
     private var creditsCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label(AppLocalization.string("积分余额"), systemImage: "sparkles")
+                Label { Text("积分余额") } icon: { AccountArtwork.credits.icon(size: 30) }
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(EverlyTheme.textPrimary)
                 Spacer()
-                Text("\(store.availableCredits)")
+                Text(store.availableCredits.formatted())
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(EverlyKitTheme.goldThread)
+            }
+            HStack {
+                Label { Text("桃心币余额") } icon: { AccountArtwork.peachCoin.icon(size: 30) }
+                Spacer()
+                Text(store.peachCoinBalance.formatted())
                     .font(.title2.weight(.bold))
                     .foregroundStyle(EverlyTheme.rose)
+                    .accessibilityIdentifier("peach.balance")
             }
+            .font(.subheadline.weight(.semibold))
             if let subscription = store.accountState?.subscription, subscription.isActive {
                 if let interval = subscription.billingInterval {
                     limitRow(AppLocalization.string("订阅周期"), value: interval.title)
@@ -304,12 +449,10 @@ private struct StoreSectionView: View {
         ),
     ]
 
-    private static let creditPacks: [EverlyStoreProduct] = [
-        EverlyStoreProduct(productCode: "credits-60", kind: .credits(amount: 60), priceCNY: 6, displayOrder: 7),
-        EverlyStoreProduct(productCode: "credits-300", kind: .credits(amount: 300), priceCNY: 30, displayOrder: 8),
-        EverlyStoreProduct(productCode: "credits-680", kind: .credits(amount: 680), priceCNY: 68, displayOrder: 9),
-        EverlyStoreProduct(productCode: "credits-1280", kind: .credits(amount: 1280), priceCNY: 128, displayOrder: 10),
-    ]
+    private static let peachCoinPacks = PeachCoinRules.packs.map { pack in
+        EverlyStoreProduct(productCode: pack.productCode, kind: .peachCoins(amount: pack.amount),
+                           priceCNY: Double(pack.priceCNY), displayOrder: pack.displayOrder)
+    }
 
     var body: some View {
         VStack(spacing: EverlyMetrics.sectionSpacing) {
@@ -327,7 +470,7 @@ private struct StoreSectionView: View {
                 isBusy: store.isCloudBusy,
                 onBuy: buy
             )
-            creditsGroup
+            peachCoinGroup
             if store.accountState?.subscription.isActive == true {
                 cancelRenewalButton
             }
@@ -335,17 +478,17 @@ private struct StoreSectionView: View {
         }
     }
 
-    private var creditsGroup: some View {
+    private var peachCoinGroup: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(AppLocalization.string("积分包（模拟支付）"), systemImage: "sparkles")
+            Label { Text("桃心币充值包（模拟支付）") } icon: { AccountArtwork.peachCoin.icon(size: 30) }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(EverlyTheme.textPrimary)
 
-            productRail(Self.creditPacks) { product in
-                CreditPackCard(
+            productRail(Self.peachCoinPacks) { product in
+                PeachCoinPackCard(
                     product: product,
                     isBusy: store.isCloudBusy,
-                    onBuy: { buy(product) }
+                    onBuy: { Task { await store.buyPeachCoinPack(productCode: product.productCode) } }
                 )
             }
         }
@@ -400,7 +543,7 @@ private struct StoreSectionView: View {
     }
 }
 
-private struct CreditPackCard: View {
+private struct PeachCoinPackCard: View {
     let product: EverlyStoreProduct
     let isBusy: Bool
     let onBuy: () -> Void
@@ -420,6 +563,7 @@ private struct CreditPackCard: View {
             EverlyButton(role: .prominent, action: onBuy) {
                 Text("¥\(formatPrice)")
             }
+            .accessibilityIdentifier(product.productCode)
             .disabled(isBusy)
         }
         .padding(12)
@@ -428,8 +572,8 @@ private struct CreditPackCard: View {
     }
 
     private var title: String {
-        guard case .credits(let amount) = product.kind else { return product.productCode }
-        return AppLocalization.format("%d 积分", amount)
+        guard case .peachCoins(let amount) = product.kind else { return product.productCode }
+        return AppLocalization.format("%lld 枚桃心币", amount)
     }
 
     private var formatPrice: String {
@@ -455,7 +599,7 @@ private struct AccountDeletionButton: View {
                 .font(.footnote)
                 .foregroundStyle(EverlyTheme.destructive)
         }
-        .sheet(isPresented: $isPresented) {
+        .everlySecondaryPage(isPresented: $isPresented) {
             AccountDeletionSheet(
                 store: store,
                 confirmEmail: $confirmEmail,
@@ -464,7 +608,7 @@ private struct AccountDeletionButton: View {
                 },
                 onCancel: { isPresented = false }
             )
-            .presentationDetents([.medium])
+            .everlyPageBackDisabled(store.isCloudBusy)
         }
     }
 }

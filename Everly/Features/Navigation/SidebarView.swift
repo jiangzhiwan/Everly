@@ -19,6 +19,7 @@ struct SidebarView: View {
     let currentUser: PersonSummary
     let currentUserAvatarData: Data?
     let currentUserUID: Int?
+    let accountAppearance: AccountAppearance
     let conversations: [ConversationSummary]
     let headerInset: CGFloat
     let selectSection: (RootSection) -> Void
@@ -91,7 +92,8 @@ struct SidebarView: View {
                 UserAvatarView(
                     data: currentUserAvatarData,
                     shortName: currentUser.shortName,
-                    size: 52
+                    size: 52,
+                    avatarFrame: accountAppearance.avatarFrame
                 )
                 .overlay {
                     Circle().strokeBorder(.white.opacity(0.86), lineWidth: 1)
@@ -101,13 +103,13 @@ struct SidebarView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(currentUser.name)
                         .font(.title3.weight(.semibold))
-                        .foregroundStyle(EverlyTheme.ink)
+                        .foregroundStyle(accountAppearance.goldNickname ? EverlyKitTheme.goldThread : EverlyTheme.ink)
                         .multilineTextAlignment(.leading)
                         .lineLimit(2)
                     if let currentUserUID {
                         Text(verbatim: "UID \(currentUserUID)")
                             .font(.caption.monospacedDigit())
-                            .foregroundStyle(EverlyTheme.textSecondary)
+                            .foregroundStyle(accountAppearance.goldUID ? EverlyKitTheme.goldThread : EverlyTheme.textSecondary)
                     }
                 }
             }

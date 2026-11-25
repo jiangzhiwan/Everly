@@ -10,6 +10,7 @@ struct AppShellView: View {
     @Environment(\.locale) private var systemLocale
     @Bindable var viewModel: AppShellViewModel
     @ObservedObject private var accountSession: AccountSessionStore
+    @State private var secondaryPages = EverlySecondaryPages()
     @State private var visualProgress: CGFloat = 0
     @State private var dragStartProgress: CGFloat = 0
     @State private var isTrackingDrawerDrag = false
@@ -24,13 +25,30 @@ struct AppShellView: View {
     }
 
     var body: some View {
+        EverlySecondaryPageHost(
+            router: secondaryPages,
+            canSwipeBackFromRoot: canSwipeBack && backGestureTarget == nil,
+            canSwipeDrawer: !viewModel.isPresentingSecondaryPage && backGestureTarget == nil,
+            onRootPan: handleRootPan
+        ) {
+            shell.everlySecondaryPage(item: $viewModel.activeSheet, content: secondaryDestination)
+        }
+        .environment(\.locale, viewModel.displaySettingsFeature.preferences.language.locale ?? systemLocale)
+        .preferredColorScheme(preferredColorScheme)
+    }
+
+    private var canSwipeBack: Bool {
+        viewModel.isPresentingSecondaryPage && visualProgress < 0.001 && !isTrackingDrawerDrag
+    }
+
+    private var shell: some View {
         GeometryReader { proxy in
             // Capture the real window safe area before ignoresSafeArea makes
             // the GeometryReader full-screen (its safeAreaInsets become zero).
-            let topInset = UIApplication.shared.connectedScenes
+            let window = UIApplication.shared.connectedScenes
                 .compactMap { ($0 as? UIWindowScene)?.keyWindow }
-                .first?.safeAreaInsets.top ?? 59
-            let canSwipeBack = viewModel.isPresentingSecondaryPage && visualProgress < 0.001 && !isTrackingDrawerDrag
+                .first
+            let topInset = window?.safeAreaInsets.top ?? 59
             let drawerWidth = min(proxy.size.width * EverlyMetrics.sidebarWidthRatio, EverlyMetrics.sidebarMaximumWidth)
 
             ZStack(alignment: .leading) {
@@ -45,20 +63,7 @@ struct AppShellView: View {
                 // and trigger SwiftUI's default opacity transition.
                 drawerLayer(proxy: proxy, width: drawerWidth, progress: visualProgress, topInset: topInset)
                     .environment(\.everlyPageTopInset, topInset)
-                    // The gesture is simultaneous so a vertical drag remains
-                    // available to feature ScrollViews. The gesture handler
-                    // still accepts only horizontal translations, preserving
-                    // the drawer's full-screen horizontal behavior.
-                    .simultaneousGesture(
-                        drawerPresentationGesture(
-                            drawerWidth: drawerWidth
-                        ),
-                        including: canSwipeBack ? .subviews : .all
-                    )
-
-            }
-            .background {
-                leadingEdgeBackGestureLayer(containerWidth: proxy.size.width, isEnabled: canSwipeBack)
+                    .environment(\.everlyPageBottomInset, window?.safeAreaInsets.bottom ?? 0)
             }
             .onAppear {
                 let startsWithDrawer = ProcessInfo.processInfo.arguments.contains("-ui-drawer")
@@ -88,33 +93,6 @@ struct AppShellView: View {
         // rotate across the status-bar band. EverlyPageBackgroundModifier
         // restores the original top content inset inside each feature page.
         .ignoresSafeArea(.container)
-        .sheet(item: $viewModel.activeSheet) { sheet in
-            switch sheet {
-            case .newConversation:
-                NewConversationSheet(
-                    people: viewModel.people,
-                    onStart: viewModel.startConversation,
-                    onOpenCharacters: viewModel.showCharacterLibrary
-                )
-            case .newMoment:
-                MomentComposerSheet(
-                    isPublishing: viewModel.momentsFeature.isPublishing,
-                    onPreparePhotos: viewModel.prepareMomentPhotos,
-                    onPublish: viewModel.publishMoment
-                )
-            case .visibleContentSearch:
-                VisibleContentSearchSheet(
-                    viewModel: viewModel.visibleContentSearch,
-                    openConversation: viewModel.openSearchMessage,
-                    openKeepsakes: {
-                        viewModel.activeSheet = nil
-                        viewModel.select(.keepsakes)
-                    },
-                    loadFile: viewModel.documentFileURL,
-                    loadImage: viewModel.chatImageData
-                )
-            }
-        }
         .fullScreenCover(isPresented: Binding(
             get: { viewModel.voiceCallTitle != nil },
             set: { if !$0 { viewModel.dismissVoiceCall() } }
@@ -123,8 +101,8 @@ struct AppShellView: View {
                 VoiceCallView(title: title, session: viewModel.voiceCall, onClose: viewModel.dismissVoiceCall)
             }
         }
-        .alert("无法完成操作", isPresented: presentedErrorBinding) {
-            Button("好") { viewModel.presentedError = nil }
+        .everlyDialog("无法完成操作", isPresented: presentedErrorBinding) {
+            EverlyDialogAction("好") { viewModel.presentedError = nil }
         } message: {
             Text(viewModel.presentedError ?? AppLocalization.string("请稍后重试。"))
         }
@@ -132,23 +110,42 @@ struct AppShellView: View {
             viewModel.load()
             await viewModel.profileFeature.loadAvatarData()
             await viewModel.recoverPendingMediaTransactions()
-            if scenePhase == .active && !Task.isCancelled {
-                await viewModel.applicationDidBecomeActive()
+        }
+        .task(id: accountSession.avatarURL) { await accountSession.loadCloudAvatar() }
+        .onChange(of: accountSession.cloudNickname) { _, _ in viewModel.profileDidChange() }
+        .task(id: accountSession.subscriptionExpiration) {
+            guard let expiration = accountSession.subscriptionExpiration else { return }
+            let remaining = expiration.timeIntervalSinceNow
+            guard remaining > 0 else { return }
+            do {
+                try await Task.sleep(for: .seconds(remaining))
+                await accountSession.subscriptionDidReachExpiration()
+            } catch {
+                return
             }
+        }
+        .onChange(of: accountSession.effectiveTier) { previous, current in
+            viewModel.subscriptionTierDidChange(from: previous, to: current)
         }
         .task(id: viewModel.isSidebarPresented) {
             guard viewModel.isSidebarPresented, accountSession.isAuthenticated else { return }
             await accountSession.refreshAccountData()
         }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            // Resume the audio lifecycle immediately even if a cloud refresh is slow.
+            viewModel.voiceCall.setApplicationActive(true)
+            if accountSession.isAuthenticated {
+                accountSession.syncPendingCompanionInteractions()
+                await accountSession.refreshAccountData()
+            }
+            guard !Task.isCancelled else { return }
+            await viewModel.applicationDidBecomeActive()
+        }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                Task {
-                    guard scenePhase == .active, !Task.isCancelled else { return }
-                    await viewModel.applicationDidBecomeActive()
-                }
-            } else if phase == .background {
+            if phase == .background {
                 viewModel.applicationDidEnterBackground()
-            } else {
+            } else if phase == .inactive {
                 viewModel.applicationDidBecomeInactive()
             }
         }
@@ -156,10 +153,39 @@ struct AppShellView: View {
             viewModel.dismissVoiceCall()
             viewModel.applicationDidBecomeInactive()
         }
-        .environment(\.locale, viewModel.displaySettingsFeature.preferences.language.locale ?? systemLocale)
-        .preferredColorScheme(preferredColorScheme)
         .onChange(of: viewModel.displaySettingsFeature.preferences.language) { _, _ in
             viewModel.reload()
+        }
+    }
+
+    @ViewBuilder
+    private func secondaryDestination(_ sheet: AppSheet) -> some View {
+        switch sheet {
+        case .newConversation:
+            NewConversationSheet(
+                people: viewModel.people,
+                allowsGroupChat: SubscriptionFeature.groupChat.isAvailable(to: accountSession.effectiveTier),
+                onOpenPlans: viewModel.openSubscriptionPlans,
+                onStart: viewModel.startConversation,
+                onOpenCharacters: viewModel.showCharacterLibrary
+            )
+        case .newMoment:
+            MomentComposerSheet(
+                viewModel: viewModel.momentsFeature,
+                onPreparePhotos: viewModel.prepareMomentPhotos,
+                onPublish: viewModel.publishMoment
+            )
+        case .visibleContentSearch:
+            VisibleContentSearchSheet(
+                viewModel: viewModel.visibleContentSearch,
+                openConversation: viewModel.openSearchMessage,
+                openKeepsakes: {
+                    viewModel.activeSheet = nil
+                    viewModel.select(.keepsakes)
+                },
+                loadFile: viewModel.documentFileURL,
+                loadImage: viewModel.chatImageData
+            )
         }
     }
 
@@ -183,7 +209,7 @@ struct AppShellView: View {
         let canDismiss = progress > 0.02 || isTrackingDrawerDrag || isSettlingDrawer
 
         return ZStack(alignment: .leading) {
-            EverlyDrawerBackground()
+            EverlyDrawerBackground(isVisible: progress > 0.02)
                 .ignoresSafeArea()
                 .opacity(progress)
 
@@ -196,43 +222,47 @@ struct AppShellView: View {
             EverlyDrawerBackplate(viewport: viewport, pageOffset: transform.pageOffset)
                 .opacity(progress)
 
-            SidebarView(
-                selectedSection: viewModel.selectedSection,
-                currentUser: viewModel.currentUser,
-                currentUserAvatarData: viewModel.profileFeature.avatarData,
-                currentUserUID: accountSession.userUID,
-                conversations: Array(viewModel.conversations.prefix(4)),
-                headerInset: max(22, viewport.height * 0.176 - topInset),
-                selectSection: viewModel.select,
-                openProfile: { viewModel.openPersonalArea(.profile) },
-                openSettings: { viewModel.openPersonalArea(.settings) },
-                openHelp: { viewModel.openPersonalArea(.settings, route: .about) },
-                openConversation: viewModel.openConversation,
-                newConversation: { viewModel.present(.newConversation) },
-                close: closeDrawer
-            )
-            .disabled(isTrackingDrawerDrag || isSettlingDrawer)
-            .environment(\.everlySuppressPressFeedback, isTrackingDrawerDrag || isSettlingDrawer)
-            .frame(width: width * 0.90)
-            .clipped()
-            .frame(maxHeight: .infinity)
-            .padding(.top, topInset)
-            .opacity(progress)
-            .allowsHitTesting(progress > 0.001)
-            .accessibilityHidden(progress <= 0.001 || isTrackingDrawerDrag || isSettlingDrawer)
+            if progress > 0.001 {
+                SidebarView(
+                    selectedSection: viewModel.selectedSection,
+                    currentUser: viewModel.currentUser,
+                    currentUserAvatarData: viewModel.currentUserAvatarData,
+                    currentUserUID: accountSession.userUID,
+                    accountAppearance: accountSession.visibleAppearance,
+                    conversations: Array(viewModel.conversations.prefix(4)),
+                    headerInset: max(22, viewport.height * 0.176 - topInset),
+                    selectSection: viewModel.select,
+                    openProfile: { viewModel.openPersonalArea(.profile) },
+                    openSettings: { viewModel.openPersonalArea(.settings) },
+                    openHelp: { viewModel.openPersonalArea(.settings, route: .about) },
+                    openConversation: viewModel.openConversation,
+                    newConversation: { viewModel.present(.newConversation) },
+                    close: closeDrawer
+                )
+                .disabled(isTrackingDrawerDrag || isSettlingDrawer)
+                .environment(\.everlySuppressPressFeedback, isTrackingDrawerDrag || isSettlingDrawer)
+                .frame(width: width * 0.90)
+                .clipped()
+                .frame(maxHeight: .infinity)
+                .padding(.top, topInset)
+                .opacity(progress)
+                .allowsHitTesting(progress > 0.001)
+                .accessibilityHidden(progress <= 0.001 || isTrackingDrawerDrag || isSettlingDrawer)
+            }
 
             // The foreground occludes the sidebar during the reveal. A shared
             // progress value lets its position and the sidebar fade reverse together.
+            let isNavigationInProgress = isTrackingDrawerDrag || isSettlingDrawer || backGestureTarget != nil
             selectedFeature
-                // Disabled cancels buttons that already received touch-down.
-                .disabled(isTrackingDrawerDrag || isSettlingDrawer)
-                .environment(\.everlySuppressPressFeedback, isTrackingDrawerDrag || isSettlingDrawer)
+                // Cancel presses already in flight and prevent new ones during the transition.
+                .disabled(isNavigationInProgress)
+                .environment(\.everlySuppressPressFeedback, isNavigationInProgress)
                 .environment(\.everlyDrawerTransform, transform)
                 .environment(\.everlyBackGestureProgress, secondaryBackProgress)
                 .environment(\.everlyBackGestureWidth, proxy.size.width)
                 .environment(\.everlyBackGestureTarget, backGestureTarget)
-                .allowsHitTesting(progress < 0.001 && !isTrackingDrawerDrag && !isSettlingDrawer)
-                .accessibilityHidden(progress > 0.001 || isTrackingDrawerDrag || isSettlingDrawer)
+                .allowsHitTesting(progress < 0.001 && !isNavigationInProgress)
+                .accessibilityHidden(progress > 0.001 || isNavigationInProgress)
                 .frame(width: viewport.width, height: viewport.height)
                 .background(EverlyTheme.canvas)
                 .clipShape(pageShape)
@@ -297,84 +327,87 @@ struct AppShellView: View {
     private var featureContent: some View {
         switch viewModel.selectedSection {
         case .messages:
-            MessagesFeatureView(viewModel: viewModel)
+            MessagesFeatureView(
+                viewModel: viewModel, tier: accountSession.effectiveTier,
+                userAvatarFrame: accountSession.visibleAppearance.avatarFrame
+            )
         case .relationships:
-            RelationshipsFeatureView(viewModel: viewModel, isCharacterLibrary: false)
+            RelationshipsFeatureView(viewModel: viewModel, isCharacterLibrary: false, tier: accountSession.effectiveTier)
         case .characters:
-            RelationshipsFeatureView(viewModel: viewModel, isCharacterLibrary: true)
+            RelationshipsFeatureView(viewModel: viewModel, isCharacterLibrary: true, tier: accountSession.effectiveTier)
         case .moments:
-            MomentsFeatureView(viewModel: viewModel)
+            MomentsFeatureView(viewModel: viewModel, accountAppearance: accountSession.visibleAppearance)
         case .keepsakes:
             KeepsakesFeatureView(viewModel: viewModel)
         case .profile, .settings:
-            ProfileFeatureView(viewModel: viewModel)
+            ProfileFeatureView(viewModel: viewModel, account: accountSession, accountAppearance: accountSession.visibleAppearance)
         }
     }
 
-    private func drawerPresentationGesture(drawerWidth: CGFloat) -> some Gesture {
-        // A small activation distance: with the default 20pt the drawer
-        // progress jumps straight to several percent once a slow drag
-        // activates, which reads as a skipped frame. Vertical drags stay
-        // with the feature ScrollViews via the horizontal-distance guard.
-        DragGesture(minimumDistance: 6, coordinateSpace: .global)
-            .onChanged { value in
-                let horizontalDistance = abs(value.translation.width)
-                let verticalDistance = abs(value.translation.height)
-                guard horizontalDistance > verticalDistance else { return }
-
-                guard !viewModel.isPresentingSecondaryPage else { return }
-
-                if !isTrackingDrawerDrag || isSettlingDrawer {
-                    drawerInteractionID &+= 1
-                    isTrackingDrawerDrag = true
-                    isSettlingDrawer = false
-                    dragStartProgress = visualProgress
-                }
-
+    private func handleRootPan(
+        _ route: EverlySecondaryPageHostPanRoute, _ state: UIGestureRecognizer.State,
+        _ translation: CGFloat, _ velocity: CGFloat, _ containerWidth: CGFloat
+    ) {
+        switch route {
+        case .back:
+            handleRootBackPan(state, translation, velocity, containerWidth)
+        case .drawer:
+            let drawerWidth = min(containerWidth * EverlyMetrics.sidebarWidthRatio, EverlyMetrics.sidebarMaximumWidth)
+            switch state {
+            case .began:
+                drawerInteractionID &+= 1
+                isTrackingDrawerDrag = true
+                isSettlingDrawer = false
+                dragStartProgress = visualProgress
+            case .changed:
+                guard isTrackingDrawerDrag else { return }
                 visualProgress = AppShellGesturePolicy.drawerProgress(
-                    startProgress: dragStartProgress,
-                    translation: value.translation.width,
-                    drawerWidth: drawerWidth
+                    startProgress: dragStartProgress, translation: translation, drawerWidth: drawerWidth
                 )
-            }
-            .onEnded { value in
+            case .ended:
                 guard isTrackingDrawerDrag else { return }
                 let shouldOpen = AppShellGesturePolicy.shouldPresentDrawer(
                     startProgress: dragStartProgress,
-                    predictedEndTranslation: value.predictedEndTranslation.width,
+                    predictedEndTranslation: translation + velocity * 0.15,
                     drawerWidth: drawerWidth
                 )
                 settleDrawer(isPresented: shouldOpen, interactionID: drawerInteractionID)
-            }
-    }
-
-    private func leadingEdgeBackGestureLayer(containerWidth: CGFloat, isEnabled: Bool) -> some View {
-        LeadingEdgeBackCapture(isEnabled: isEnabled) { state, translation, velocity in
-            switch state {
-            case .began:
-                guard backGestureTarget == nil else { return }
-                backGestureTarget = currentBackGestureTarget
-            case .changed:
-                guard backGestureTarget != nil else { return }
-                secondaryBackProgress = min(1, max(0, translation / max(1, containerWidth)))
-            case .ended:
-                guard backGestureTarget != nil else { return }
-                if AppShellGesturePolicy.shouldNavigateBack(
-                    translation: translation,
-                    predictedEndTranslation: translation + velocity * 0.15,
-                    containerWidth: containerWidth
-                ) {
-                    settleCompletedBackGesture()
-                } else {
-                    settleCancelledBackGesture()
-                }
             case .cancelled, .failed:
-                if backGestureTarget != nil { settleCancelledBackGesture() }
+                if isTrackingDrawerDrag {
+                    settleDrawer(isPresented: viewModel.isSidebarPresented, interactionID: drawerInteractionID)
+                }
             default:
                 break
             }
         }
-        .accessibilityHidden(true)
+    }
+
+    private func handleRootBackPan(
+        _ state: UIGestureRecognizer.State, _ translation: CGFloat, _ velocity: CGFloat, _ containerWidth: CGFloat
+    ) {
+        switch state {
+        case .began:
+            guard backGestureTarget == nil else { return }
+            backGestureTarget = currentBackGestureTarget
+        case .changed:
+            guard backGestureTarget != nil else { return }
+            secondaryBackProgress = min(1, max(0, translation / max(1, containerWidth)))
+        case .ended:
+            guard backGestureTarget != nil else { return }
+            if AppShellGesturePolicy.shouldNavigateBack(
+                translation: translation,
+                predictedEndTranslation: translation + velocity * 0.15,
+                containerWidth: containerWidth
+            ) {
+                settleCompletedBackGesture()
+            } else {
+                settleCancelledBackGesture()
+            }
+        case .cancelled, .failed:
+            if backGestureTarget != nil { settleCancelledBackGesture() }
+        default:
+            break
+        }
     }
 
     private func settleDrawer(isPresented: Bool, interactionID: Int? = nil) {
@@ -431,12 +464,16 @@ struct AppShellView: View {
     }
 
     private func settleCompletedBackGesture() {
-        // Commit the route and reset the interactive offset in the same
-        // transition. The underlying page becomes interactive with the pop.
-        withAnimation(reduceMotion ? nil : EverlyKitMotion.page) {
+        // Commit the route and reset the offset together. Keep the incoming
+        // page locked until the transition settles.
+        withAnimation(
+            reduceMotion ? nil : EverlyKitMotion.page,
+            completionCriteria: .logicallyComplete
+        ) {
             secondaryBackProgress = 0
-            backGestureTarget = nil
             viewModel.navigateBackFromCurrentSection(animated: false)
+        } completion: {
+            backGestureTarget = nil
         }
     }
 
@@ -465,12 +502,13 @@ struct AppShellView: View {
 
 /// Recognizes edge swipes at the window so a page's scroll view cannot hide
 /// the swipe target. The view itself never intercepts taps.
-private struct LeadingEdgeBackCapture: UIViewRepresentable {
+struct LeadingEdgeBackCapture: UIViewRepresentable {
     let isEnabled: Bool
+    let allowsFullWidth: Bool
     let onPan: (UIGestureRecognizer.State, CGFloat, CGFloat) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(isEnabled: isEnabled, onPan: onPan)
+        Coordinator(isEnabled: isEnabled, allowsFullWidth: allowsFullWidth, onPan: onPan)
     }
 
     func makeUIView(context: Context) -> Attachment {
@@ -482,6 +520,7 @@ private struct LeadingEdgeBackCapture: UIViewRepresentable {
 
     func updateUIView(_ view: Attachment, context: Context) {
         context.coordinator.isEnabled = isEnabled
+        context.coordinator.allowsFullWidth = allowsFullWidth
         context.coordinator.onPan = onPan
     }
 
@@ -500,6 +539,7 @@ private struct LeadingEdgeBackCapture: UIViewRepresentable {
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var isEnabled: Bool
+        var allowsFullWidth: Bool
         var onPan: (UIGestureRecognizer.State, CGFloat, CGFloat) -> Void
         private var startX: CGFloat = 0
         private weak var window: UIWindow?
@@ -507,11 +547,13 @@ private struct LeadingEdgeBackCapture: UIViewRepresentable {
             let recognizer = UIPanGestureRecognizer(target: self, action: #selector(handlePan))
             recognizer.delegate = self
             recognizer.maximumNumberOfTouches = 1
+            recognizer.cancelsTouchesInView = true
             return recognizer
         }()
 
-        init(isEnabled: Bool, onPan: @escaping (UIGestureRecognizer.State, CGFloat, CGFloat) -> Void) {
+        init(isEnabled: Bool, allowsFullWidth: Bool, onPan: @escaping (UIGestureRecognizer.State, CGFloat, CGFloat) -> Void) {
             self.isEnabled = isEnabled
+            self.allowsFullWidth = allowsFullWidth
             self.onPan = onPan
         }
 
@@ -525,22 +567,23 @@ private struct LeadingEdgeBackCapture: UIViewRepresentable {
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard isEnabled, let window, window.rootViewController?.presentedViewController == nil else { return false }
             startX = touch.location(in: window).x
-            return AppShellGesturePolicy.isInBackGestureEdge(startX)
+            return allowsFullWidth || AppShellGesturePolicy.isInBackGestureEdge(startX)
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             let velocity = pan.velocity(in: window)
-            return isEnabled && velocity.x > abs(velocity.y)
-                && AppShellGesturePolicy.canBeginBackGesture(startX: startX, translation: velocity.x)
+            guard isEnabled, abs(velocity.x) > abs(velocity.y) else { return false }
+            return allowsFullWidth || AppShellGesturePolicy.canBeginBackGesture(startX: startX, translation: velocity.x)
         }
 
         func gestureRecognizer(
             _ gestureRecognizer: UIGestureRecognizer,
-            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
-            // Direction and edge are checked before recognition. Let child
-            // scroll gestures observe the same touch without blocking Back.
-            true
+            // Page gestures wait for the edge pan to reject the touch.
+            // A tap or a vertical drag can then continue as usual.
+            guard isEnabled, let window, let otherView = otherGestureRecognizer.view else { return false }
+            return otherView !== window && otherView.isDescendant(of: window)
         }
 
         @objc private func handlePan(_ pan: UIPanGestureRecognizer) {

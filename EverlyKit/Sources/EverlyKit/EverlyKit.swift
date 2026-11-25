@@ -2,6 +2,8 @@ import SwiftUI
 
 #if os(iOS)
 import UIKit
+#elseif os(macOS)
+import AppKit
 #endif
 
 /// Shared drawing tokens for the hand-built Everly controls.
@@ -20,6 +22,13 @@ public enum EverlyKitTheme {
                     : UIColor(red: red, green: green, blue: blue, alpha: 1)
             }
         )
+        #elseif os(macOS)
+        Color(nsColor: NSColor(name: nil) { appearance in
+            if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+                return NSColor(srgbRed: dr, green: dg, blue: db, alpha: 1)
+            }
+            return NSColor(srgbRed: red, green: green, blue: blue, alpha: 1)
+        })
         #else
         Color(red: red, green: green, blue: blue)
         #endif
@@ -274,6 +283,7 @@ public struct EverlyTextField: View {
                         #endif
                     }
                 }
+                .textFieldStyle(.plain)
                 .foregroundStyle(EverlyKitTheme.ink)
                 .focused($focused)
                 .onSubmit { onSubmit?() }
@@ -302,11 +312,11 @@ public struct EverlyTextField: View {
                 focused = true
             }
         }
-        .onChange(of: focused) { _, isFocused in
+        .everlyObserve(focused) { isFocused in
             guard let externalFocus, externalFocus.wrappedValue != isFocused else { return }
             externalFocus.wrappedValue = isFocused
         }
-        .onChange(of: externalFocus?.wrappedValue ?? false) { _, wantsFocus in
+        .everlyObserve(externalFocus?.wrappedValue ?? false) { wantsFocus in
             guard externalFocus != nil, wantsFocus != focused else { return }
             focused = wantsFocus
         }
@@ -514,11 +524,11 @@ public struct EverlyTextEditor: View {
         .frame(minHeight: minHeight)
         .modifier(EverlyControlChrome(isFocused: focused))
         .animation(EverlyKitMotion.control, value: text.isEmpty)
-        .onChange(of: focused) { _, isFocused in
+        .everlyObserve(focused) { isFocused in
             guard let externalFocus, externalFocus.wrappedValue != isFocused else { return }
             externalFocus.wrappedValue = isFocused
         }
-        .onChange(of: externalFocus?.wrappedValue ?? false) { _, wantsFocus in
+        .everlyObserve(externalFocus?.wrappedValue ?? false) { wantsFocus in
             guard externalFocus != nil, wantsFocus != focused else { return }
             focused = wantsFocus
         }
@@ -591,7 +601,7 @@ public struct EverlyDropdown<Option: Hashable>: View {
                 // On compact-width layouts (iPhone) a popover otherwise adapts
                 // to a full-height sheet with a large blank header. Keep the
                 // anchored popover form on every size class.
-                .presentationCompactAdaptation(.popover)
+                .everlyKeepPopover()
             }
         }
     }
@@ -1157,7 +1167,7 @@ public struct EverlyDateField: View {
                     .padding(10)
                     .frame(maxWidth: 320)
                     .background(EverlyKitTheme.canvas)
-                    .presentationCompactAdaptation(.popover)
+                    .everlyKeepPopover()
             }
         }
     }
@@ -1191,5 +1201,25 @@ public extension View {
         } else {
             self
         }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func everlyObserve<Value: Equatable>(_ value: Value, action: @escaping (Value) -> Void) -> some View {
+        if #available(macOS 14, *) {
+            onChange(of: value) { _, current in action(current) }
+        } else {
+            onChange(of: value, perform: action)
+        }
+    }
+
+    @ViewBuilder
+    func everlyKeepPopover() -> some View {
+        #if os(iOS)
+        presentationCompactAdaptation(.popover)
+        #else
+        self
+        #endif
     }
 }

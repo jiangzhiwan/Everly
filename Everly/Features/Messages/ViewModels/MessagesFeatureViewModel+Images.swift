@@ -4,7 +4,8 @@ extension MessagesFeatureViewModel {
     static let generatedImageMessageCode = "generated_image"
 
     struct CompletionRequest {
-        let configuration: ModelServiceConfiguration
+        let configuration: ModelServiceConfiguration?
+        let capability: EverlyCloudCapability
         let messages: [ChatCompletionMessage]
     }
 
@@ -14,7 +15,6 @@ extension MessagesFeatureViewModel {
         latestUserMessage: EverlyMessage?,
         characterChatModelOverride: String?
     ) async throws -> CompletionRequest {
-        let resolver = ModelConfigurationResolver(configurations: configurations)
         var images: [ChatCompletionImage] = []
         if let latestUserMessage,
            let userIndex = prompt.lastIndex(where: { $0.role == .user && $0.sourceMessageID == latestUserMessage.id }) {
@@ -35,18 +35,42 @@ extension MessagesFeatureViewModel {
                         throw CancellationError()
                     }
                 }
-                let configuration = try resolver.configuration(for: .vision)
+                let configuration = try interactiveConfiguration(for: .vision, in: configurations)
                 var messages = prompt
                 let existing = messages[userIndex]
                 messages[userIndex] = ChatCompletionMessage(
                     role: existing.role, content: existing.content,
                     images: images, sourceMessageID: existing.sourceMessageID
                 )
-                return CompletionRequest(configuration: configuration, messages: messages)
+                return CompletionRequest(configuration: configuration, capability: .vision, messages: messages)
             }
         }
-        let configuration = try resolver.configuration(for: .chat, characterChatModelOverride: characterChatModelOverride)
-        return CompletionRequest(configuration: configuration, messages: prompt)
+        let configuration = try interactiveConfiguration(
+            for: .chat, in: configurations, characterChatModelOverride: characterChatModelOverride
+        )
+        return CompletionRequest(configuration: configuration, capability: .chat, messages: prompt)
+    }
+
+    private func interactiveConfiguration(
+        for capability: ModelCapability,
+        in configurations: [ModelServiceConfiguration],
+        characterChatModelOverride: String? = nil
+    ) throws -> ModelServiceConfiguration? {
+        do {
+            return try ModelConfigurationResolver(configurations: configurations)
+                .configuration(for: capability, characterChatModelOverride: characterChatModelOverride)
+        } catch ModelServiceError.capabilityNotConfigured where cloudAI != nil {
+            return nil
+        }
+    }
+
+    func streamCompletion(_ request: CompletionRequest) async throws -> AsyncThrowingStream<String, Error> {
+        try Task.checkCancellation()
+        if let configuration = request.configuration {
+            return chatClient.streamCompletion(configuration: configuration, messages: request.messages)
+        }
+        guard let cloudAI else { throw ModelServiceError.capabilityNotConfigured }
+        return try await cloudAI.streamCloudChat(messages: request.messages, capability: request.capability)
     }
 
     func storeUserImages(
@@ -165,16 +189,19 @@ extension MessagesFeatureViewModel {
     ) async {
         do {
             let configurations = try modelConfigurationRepository.fetchConfigurations()
-            let configuration = try ModelConfigurationResolver(configurations: configurations)
-                .configuration(for: .imageGeneration)
+            let configuration = try interactiveConfiguration(for: .imageGeneration, in: configurations)
             if conversation.kind == .group {
                 try validateGroupGeneration(conversation, characterID: character.id, generationID: generationID)
                 try validateGroupSource(source, in: conversation)
             }
-            let generated = try await imageGenerator.generateImage(
-                configuration: configuration,
-                prompt: prompt
-            )
+            let generated: GeneratedImagePayload
+            if let configuration {
+                generated = try await imageGenerator.generateImage(configuration: configuration, prompt: prompt)
+            } else if let cloudAI {
+                generated = try await cloudAI.generateCloudImage(prompt: prompt)
+            } else {
+                throw ModelServiceError.capabilityNotConfigured
+            }
             try Task.checkCancellation()
             guard activeGenerationIDs[conversation.id] == generationID else {
                 throw CancellationError()

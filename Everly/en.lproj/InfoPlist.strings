@@ -6,3 +6,4 @@
 "NSCalendarsFullAccessUsageDescription" = "Read the times and titles of recent events you authorize.";
 "NSHealthShareUsageDescription" = "Read the daily step, sleep, and workout summaries you authorize.";
 "NSLocalNetworkUsageDescription" = "Connect to model services on your local network.";
+"NSAlarmKitUsageDescription" = "Allow Everly to ring at the times you set.";

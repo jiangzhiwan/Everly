@@ -7,7 +7,7 @@ struct VisibleContentSearchSheet: View {
     let loadFile: (String) async -> URL?
     let loadImage: (String, Bool) async throws -> Data
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.everlyClosePage) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var text = ""
     @State private var category: VisibleContentKind?
@@ -45,7 +45,7 @@ struct VisibleContentSearchSheet: View {
                 .padding(.bottom, EverlyMetrics.scrollBottomPadding)
             }
             .scrollDismissesKeyboard(.interactively)
-            .sheet(item: $selection) { item in
+            .everlySecondaryPage(item: $selection) { item in
                 VisibleSearchDetail(
                     item: item,
                     openSource: { openSource(item.id) },
@@ -53,8 +53,8 @@ struct VisibleContentSearchSheet: View {
                     loadImage: { _, thumbnail in try await authorizedImage(item.id, thumbnail: thumbnail) }
                 )
             }
-            .alert("搜索结果已失效", isPresented: $unavailable) {
-                Button("好", role: .cancel) { }
+            .everlyDialog("搜索结果已失效", isPresented: $unavailable) {
+                EverlyDialogAction("好", role: .cancel) { }
             }
         }
         .background {
@@ -262,7 +262,7 @@ private struct VisibleSearchDetail: View {
     let loadFile: () async -> URL?
     let loadImage: (String, Bool) async throws -> Data
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.everlyClosePage) private var dismiss
     @State private var showingFile = false
     @State private var showingImage = false
 
@@ -295,7 +295,7 @@ private struct VisibleSearchDetail: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭", action: dismiss.callAsFunction) }
             }
-            .sheet(isPresented: $showingFile) {
+            .everlySecondaryPage(isPresented: $showingFile) {
                 DocumentPreviewSheet(filename: item.text, loadURL: loadFile, onClose: { showingFile = false })
             }
             .fullScreenCover(isPresented: $showingImage) {

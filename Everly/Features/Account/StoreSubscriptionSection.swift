@@ -66,9 +66,24 @@ struct StoreSubscriptionSection: View {
             }
 
             if let product = selectedProduct {
+                selectedFeatures
                 purchaseButton(for: product)
             }
         }
+    }
+
+    private var selectedFeatures: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(SubscriptionFeature.allCases.filter { $0.isAvailable(to: selection) }, id: \.self) { feature in
+                Label(feature.title, systemImage: "checkmark")
+                    .font(.footnote)
+                    .foregroundStyle(EverlyTheme.textPrimary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .everlySurface()
+        .accessibilityIdentifier("subscription.features")
     }
 
     private var cards: some View {
@@ -172,8 +187,7 @@ private struct SubscriptionLetterCard: View {
 
     private var header: some View {
         VStack(spacing: 4) {
-            EverlySilkHeart(tint: accent)
-                .frame(width: 42, height: 23)
+            AccountArtwork(tier: tier)?.icon(size: 48)
             Text(tier.displayName)
                 .font(.headline.weight(.semibold))
                 .foregroundStyle(accent)

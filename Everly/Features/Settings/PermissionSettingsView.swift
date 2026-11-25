@@ -31,8 +31,8 @@ struct PermissionSettingsView: View {
             }
             await viewModel.refreshEnabledPreviews()
         }
-        .alert("生活数据设置失败", isPresented: errorBinding) {
-            Button("好") { viewModel.clearError() }
+        .everlyDialog("生活数据设置失败", isPresented: errorBinding) {
+            EverlyDialogAction("好") { viewModel.clearError() }
         } message: {
             Text(viewModel.errorMessage ?? AppLocalization.string("请稍后重试。"))
         }

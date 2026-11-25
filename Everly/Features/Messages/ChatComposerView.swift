@@ -20,6 +20,7 @@ struct ChatComposerView: View {
     let recordingState: VoiceRecordingState
     let supportedDocumentTypes: [UTType]
     let onSend: (String, [PendingChatImage], Bool) async -> Bool
+    var onOpenGifts: (() -> Void)? = nil
     let onSendEvent: (ChatEvent, String, [PendingChatImage]) async throws -> Void
     let onSendDocuments: (String, [PendingChatDocument]) async -> Bool
     let onPrepareDocument: (URL) async throws -> PendingChatDocument
@@ -47,6 +48,8 @@ struct ChatComposerView: View {
     @State private var isShowingEventComposer = false
     @State private var mediaError: String?
     @State private var isFocused = false
+    @State private var showsTools = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isPreparingDocument: Bool { documentPreparationTask != nil }
 
@@ -72,7 +75,7 @@ struct ChatComposerView: View {
                 processingRow
             }
         }
-        .sheet(isPresented: $isShowingCamera) {
+        .fullScreenCover(isPresented: $isShowingCamera) {
             CameraPicker(
                 onImage: { data in
                     isShowingCamera = false
@@ -82,12 +85,12 @@ struct ChatComposerView: View {
             )
             .ignoresSafeArea()
         }
-        .sheet(isPresented: $isShowingImageGenerator) {
+        .everlySecondaryPage(isPresented: $isShowingImageGenerator) {
             ImageGenerationPromptSheet { prompt in
                 await onSend(prompt, [], true)
             }
         }
-        .sheet(isPresented: $isShowingEventComposer) {
+        .everlySecondaryPage(isPresented: $isShowingEventComposer) {
             ChatEventComposerSheet(imageCount: pendingImages.count) { event, title in
                 try await onSendEvent(event, title, pendingImages)
                 pendingImages.removeAll()
@@ -97,8 +100,8 @@ struct ChatComposerView: View {
             documentPreparationTask?.cancel()
             cameraAccessTask?.cancel()
         }
-        .alert("无法添加附件", isPresented: mediaErrorBinding) {
-            Button("好") { mediaError = nil }
+        .everlyDialog("无法添加附件", isPresented: mediaErrorBinding) {
+            EverlyDialogAction("好") { mediaError = nil }
         } message: {
             Text(mediaError ?? AppLocalization.string("请稍后重试。"))
         }
@@ -109,9 +112,12 @@ struct ChatComposerView: View {
     }
 
     private var composerRow: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 9) {
+            if showsTools {
+                actionToolbar
+                    .transition(reduceMotion ? .identity : ChatComposerToolsReveal.transition)
+            }
             inputRow
-            actionToolbar
         }
         .padding(.horizontal, 8)
         .padding(.top, ChatComposerMetrics.composerTopPadding)
@@ -120,7 +126,20 @@ struct ChatComposerView: View {
 
     private var inputRow: some View {
         HStack(alignment: .bottom, spacing: 0) {
+            toolsToggle
+                .fileImporter(
+                    isPresented: $isShowingFilePicker,
+                    allowedContentTypes: supportedDocumentTypes,
+                    allowsMultipleSelection: true,
+                    onCompletion: handleFileSelection
+                )
             voiceButton
+                .photosPicker(
+                    isPresented: $isShowingPhotoPicker,
+                    selection: $selectedPhotoItems,
+                    maxSelectionCount: max(1, ChatImageLimits.maximumAttachmentsPerMessage - pendingImages.count),
+                    matching: .images
+                )
             messageField
             sendButton
         }
@@ -146,55 +165,60 @@ struct ChatComposerView: View {
         .animation(EverlyKitMotion.control, value: canSend)
     }
 
+    private var toolsToggle: some View {
+        EverlyIconButton(
+            icon: showsTools ? "xmark" : "plus",
+            accessibilityLabel: AppLocalization.string(showsTools ? "收起聊天工具" : "展开聊天工具"),
+            tint: showsTools ? EverlyKitTheme.goldThread : EverlyTheme.textPrimary
+        ) {
+            setToolsVisible(!showsTools)
+        }
+        .accessibilityIdentifier("chat.tools.toggle")
+    }
+
     private var actionToolbar: some View {
-        HStack(spacing: 0) {
+        ChatComposerTools {
             imageActionButton
-            documentActionButton
-            EverlyIconButton(
-                icon: "calendar.badge.plus",
-                accessibilityLabel: AppLocalization.string("添加聊天事件"),
-                tint: EverlyTheme.textSecondary
-            ) {
+            toolButton("doc.fill", label: "文件", identifier: "chat.file") {
+                isFocused = false
+                isShowingFilePicker = true
+            }
+            .disabled(isPreparingImages || isPreparingDocument || isSubmitting)
+            toolButton("calendar.badge.plus", label: "添加聊天事件", identifier: "chat.event.add") {
                 isFocused = false
                 isShowingEventComposer = true
             }
             .disabled(canStop || isSubmitting || isPreparingImages || isPreparingDocument)
-            .accessibilityIdentifier("chat.event.add")
-            unsupportedActionButton(
-                icon: "at",
-                label: AppLocalization.string("提及"),
-                identifier: "chat.mention"
-            )
-            unsupportedActionButton(
-                icon: "mappin.and.ellipse",
-                label: AppLocalization.string("位置"),
-                identifier: "chat.location"
-            )
-            Spacer(minLength: 0)
+            if let onOpenGifts {
+                toolButton("gift.fill", label: "送礼物", identifier: "chat.gift", action: onOpenGifts)
+                    .disabled(canStop || isSubmitting)
+            }
+            toolButton("at", label: "提及", identifier: "chat.mention", action: onUnsupported)
+            toolButton("mappin.and.ellipse", label: "位置", identifier: "chat.location", action: onUnsupported)
         }
-        .frame(minHeight: EverlyMetrics.minimumTapSize)
     }
 
-    private var documentActionButton: some View {
-        EverlyIconButton(
-            icon: "doc.fill",
-            accessibilityLabel: AppLocalization.string("文件"),
-            tint: EverlyTheme.textSecondary
-        ) {
-            isShowingFilePicker = true
+    private func toolButton(_ icon: String, label: LocalizedStringKey, identifier: String, action: @escaping () -> Void) -> some View {
+        Button {
+            selectTool(action)
+        } label: {
+            ChatComposerToolIcon(symbol: icon)
         }
-        .fileImporter(
-            isPresented: $isShowingFilePicker,
-            allowedContentTypes: supportedTypes,
-            allowsMultipleSelection: true,
-            onCompletion: handleFileSelection
-        )
-        .disabled(isPreparingImages || isPreparingDocument || isSubmitting)
-        .accessibilityIdentifier("chat.file")
+        .buttonStyle(EverlyKitPressStyle())
+        .accessibilityLabel(Text(label))
+        .accessibilityIdentifier(identifier)
+        .frame(maxWidth: .infinity)
     }
 
-    private var supportedTypes: [UTType] {
-        supportedDocumentTypes
+    private func setToolsVisible(_ visible: Bool) {
+        withAnimation(reduceMotion ? nil : EverlyKitMotion.control) {
+            showsTools = visible
+        }
+    }
+
+    private func selectTool(_ action: () -> Void) {
+        showsTools = false
+        action()
     }
 
     private func handleFileSelection(_ result: Result<[URL], Error>) {
@@ -234,6 +258,7 @@ struct ChatComposerView: View {
             accessibilityLabel: AppLocalization.string("语音"),
             tint: voiceTint
         ) {
+            setToolsVisible(false)
             Task { _ = await onStartRecording() }
         }
         .disabled(canStop || isSubmitting || isPreparingImages)
@@ -298,33 +323,32 @@ struct ChatComposerView: View {
     }
 
     private var imageActionButton: some View {
-        EverlyActionMenu(
-            labelIcon: isPreparingImages ? "ellipsis.circle" : "photo",
-            accessibilityLabel: AppLocalization.string("图片"),
-            tint: EverlyTheme.textSecondary,
-            actions: [
-                EverlyActionMenu.Action(title: "照片", systemImage: "photo") { isShowingPhotoPicker = true },
-                EverlyActionMenu.Action(title: "拍摄", systemImage: "camera", action: requestCamera),
-                EverlyActionMenu.Action(title: "生成图片", systemImage: "wand.and.stars") { isShowingImageGenerator = true }
-            ]
-        )
-        .photosPicker(
-            isPresented: $isShowingPhotoPicker,
-            selection: $selectedPhotoItems,
-            maxSelectionCount: max(1, ChatImageLimits.maximumAttachmentsPerMessage - pendingImages.count),
-            matching: .images
-        )
+        Menu {
+            Button { selectImageTool { isShowingPhotoPicker = true } } label: {
+                Label("照片", systemImage: "photo")
+            }
+            Button { selectImageTool(requestCamera) } label: {
+                Label("拍摄", systemImage: "camera")
+            }
+            Button { selectImageTool { isShowingImageGenerator = true } } label: {
+                Label("生成图片", systemImage: "wand.and.stars")
+            }
+        } label: {
+            ChatComposerToolIcon(symbol: isPreparingImages ? "ellipsis.circle" : "photo")
+        }
         .disabled(
             isPreparingImages
                 || isSubmitting
                 || pendingImages.count >= ChatImageLimits.maximumAttachmentsPerMessage
         )
+        .accessibilityLabel("图片")
         .accessibilityIdentifier("chat.image")
+        .frame(maxWidth: .infinity)
     }
 
-    private func unsupportedActionButton(icon: String, label: String, identifier: String) -> some View {
-        EverlyIconButton(icon: icon, accessibilityLabel: label, tint: EverlyTheme.textSecondary, action: onUnsupported)
-            .accessibilityIdentifier(identifier)
+    private func selectImageTool(_ action: () -> Void) {
+        isFocused = false
+        selectTool(action)
     }
 
     private var messageField: some View {
@@ -391,6 +415,9 @@ struct ChatComposerView: View {
 
     private func submitMessage() {
         guard !isSubmitting, !isPreparingDocument, !canStop, canSend else { return }
+        isFocused = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        setToolsVisible(false)
         let submittedDraft = draft
         let submittedImages = pendingImages
         let submittedDocuments = pendingDocuments

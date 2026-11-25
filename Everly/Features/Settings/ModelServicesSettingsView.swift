@@ -142,84 +142,78 @@ private struct ModelServiceEditorPage: View {
     }
 
     var body: some View {
-        ZStack {
-            EverlyBackground()
-                .ignoresSafeArea()
+        VStack(spacing: 0) {
+            editorTopBar
 
-            VStack(spacing: 0) {
-                editorTopBar
+            ScrollView {
+                VStack(alignment: .leading, spacing: EverlyMetrics.sectionSpacing) {
+                    if capability == .vision {
+                        Section {
+                            HStack {
+                                Text("跟随对话模型")
+                                Spacer()
+                                EverlyToggle(isOn: $draft.followsChatConfiguration)
+                            }
+                        } footer: {
+                            Text("开启后，图片理解使用对话模型的连接和模型名称。")
+                        }
+                    }
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: EverlyMetrics.sectionSpacing) {
-                if capability == .vision {
+                    Section("连接") {
+                        EverlyTextField(placeholder: "Base URL", text: $draft.baseURL)
+                            .accessibilityIdentifier("models.baseURL")
+                        EverlyTextField(placeholder: "API Key", text: $draft.apiKey, isSecure: true)
+                            .accessibilityIdentifier("models.apiKey")
+                        EverlyTextField(placeholder: "模型名称", text: $draft.modelName)
+                            .accessibilityIdentifier("models.modelName")
+
+                        if !viewModel.availableModels.isEmpty {
+                            EverlyDropdown("可用模型", selection: $draft.modelName, options: viewModel.availableModels.map(\.id), optionTitle: { $0 })
+                        }
+                    }
+                    .disabled(capability == .vision && draft.followsChatConfiguration)
+
+                    connectionStatus
+
                     Section {
                         HStack {
-                            Text("跟随对话模型")
+                            Text("启用此能力")
                             Spacer()
-                            EverlyToggle(isOn: $draft.followsChatConfiguration)
+                            EverlyToggle(isOn: $draft.isEnabled)
                         }
-                    } footer: {
-                        Text("开启后，图片理解使用对话模型的连接和模型名称。")
+                            .accessibilityIdentifier("models.enabled")
                     }
-                }
 
-                Section("连接") {
-                    EverlyTextField(placeholder: "Base URL", text: $draft.baseURL)
-                        .accessibilityIdentifier("models.baseURL")
-                    EverlyTextField(placeholder: "API Key", text: $draft.apiKey, isSecure: true)
-                        .accessibilityIdentifier("models.apiKey")
-                    EverlyTextField(placeholder: "模型名称", text: $draft.modelName)
-                        .accessibilityIdentifier("models.modelName")
-
-                    if !viewModel.availableModels.isEmpty {
-                        EverlyDropdown("可用模型", selection: $draft.modelName, options: viewModel.availableModels.map(\.id), optionTitle: { $0 })
-                    }
-                }
-                .disabled(capability == .vision && draft.followsChatConfiguration)
-
-                connectionStatus
-
-                Section {
-                    HStack {
-                        Text("启用此能力")
-                        Spacer()
-                        EverlyToggle(isOn: $draft.isEnabled)
-                    }
-                        .accessibilityIdentifier("models.enabled")
-                }
-
-                Section {
-                    EverlyButton(role: .normal, action: {
-                        manualDiscoveryTask?.cancel()
-                        manualDiscoveryTask = Task {
-                            await viewModel.discoverModels(using: draft)
-                        }
-                    }) { Text("检测连接") }
-                    .disabled(capability == .vision && draft.followsChatConfiguration)
-                    .accessibilityIdentifier("models.discover")
-                } footer: {
-                    Text("自动发现失败时，仍可手动填写模型名称并保存。")
-                }
-
-                if viewModel.configuration(for: capability) != nil {
                     Section {
-                        EverlyButton(role: .destructive, action: {
-                            isDeleteConfirmationPresented = true
-                        }) { Text("删除此能力配置") }
+                        EverlyButton(role: .normal, action: {
+                            manualDiscoveryTask?.cancel()
+                            manualDiscoveryTask = Task {
+                                await viewModel.discoverModels(using: draft)
+                            }
+                        }) { Text("检测连接") }
+                        .disabled(capability == .vision && draft.followsChatConfiguration)
+                        .accessibilityIdentifier("models.discover")
+                    } footer: {
+                        Text("自动发现失败时，仍可手动填写模型名称并保存。")
+                    }
+
+                    if viewModel.configuration(for: capability) != nil {
+                        Section {
+                            EverlyButton(role: .destructive, action: {
+                                isDeleteConfirmationPresented = true
+                            }) { Text("删除此能力配置") }
+                        }
                     }
                 }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, EverlyMetrics.pagePadding)
-                    .padding(.bottom, EverlyMetrics.scrollBottomPadding)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .background(Color.clear)
-                .dismissKeyboardOnTap()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, EverlyMetrics.pagePadding)
+                .padding(.bottom, EverlyMetrics.scrollBottomPadding)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .scrollDismissesKeyboard(.interactively)
+            .background(Color.clear)
+            .dismissKeyboardOnTap()
         }
-        .ignoresSafeArea(.container, edges: .bottom)
+        .everlyPageBackground(respectsBottomInset: true)
         .onAppear { viewModel.resetConnectionState() }
         .onDisappear {
             manualDiscoveryTask?.cancel()
@@ -238,14 +232,14 @@ private struct ModelServiceEditorPage: View {
                 return
             }
         }
-        .alert("无法保存模型配置", isPresented: presentedErrorBinding) {
-            Button("好") { presentedError = nil }
+        .everlyDialog("无法保存模型配置", isPresented: presentedErrorBinding) {
+            EverlyDialogAction("好") { presentedError = nil }
         } message: {
             Text(presentedError ?? AppLocalization.string("请稍后重试。"))
         }
-        .alert("删除此能力配置？", isPresented: $isDeleteConfirmationPresented) {
-            Button("取消", role: .cancel) { }
-            Button("删除", role: .destructive, action: deleteConfiguration)
+        .everlyDialog("删除此能力配置？", isPresented: $isDeleteConfirmationPresented) {
+            EverlyDialogAction("取消", role: .cancel) { }
+            EverlyDialogAction("删除", role: .destructive, action: deleteConfiguration)
         } message: {
             Text("Base URL、API Key 和模型名称将从此设备删除。")
         }
@@ -253,7 +247,7 @@ private struct ModelServiceEditorPage: View {
 
     private var editorTopBar: some View {
         HStack(spacing: 6) {
-            EverlyButton(role: .quiet, action: onBack) { Text("取消") }
+            editorTopBarButton("取消", action: onBack)
 
             Spacer(minLength: 8)
 
@@ -264,10 +258,21 @@ private struct ModelServiceEditorPage: View {
 
             Spacer(minLength: 8)
 
-            EverlyButton(role: .quiet, action: save) { Text("保存") }
+            editorTopBarButton("保存", action: save)
         }
         .padding(.horizontal, 6)
         .frame(height: EverlyMetrics.topBarHeight)
+    }
+
+    private func editorTopBarButton(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        EverlyPressable(action: action) {
+            Text(title)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(EverlyTheme.textPrimary)
+                .frame(minHeight: 44)
+                .padding(.horizontal, 16)
+                .contentShape(Rectangle())
+        }
     }
 
     @ViewBuilder

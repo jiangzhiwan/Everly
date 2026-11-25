@@ -24,6 +24,8 @@
 			</dict>
 		</dict>
 	</array>
+	<key>NSAlarmKitUsageDescription</key>
+	<string>Allow Everly to ring at the times you set.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

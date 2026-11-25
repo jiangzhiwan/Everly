@@ -67,6 +67,15 @@ actor EverlyCloudStreamTransport: EverlyCloudStreamTransporting {
     }
 }
 
+@MainActor
+protocol CloudChatServing {
+    func streamCloudChat(
+        messages: [ChatCompletionMessage], capability: EverlyCloudCapability
+    ) async throws -> AsyncThrowingStream<String, Error>
+    func generateCloudImage(prompt: String) async throws -> GeneratedImagePayload
+    func friendlyMessage(for error: Error) -> String
+}
+
 /// Chat and image generation through the per-call billing gateway.
 final class EverlyCloudChatService {
     private enum Limits {
@@ -88,12 +97,13 @@ final class EverlyCloudChatService {
         requestID: String,
         body: [String: Any?]
     ) throws -> URLRequest {
-        var components = URLComponents(
+        guard var components = URLComponents(
             url: SupabaseConfiguration.functionURL("ai-gateway"),
             resolvingAgainstBaseURL: false
-        )!
+        ) else { throw SupabaseError.invalidResponse }
         components.queryItems = [URLQueryItem(name: "cap", value: capability.rawValue)]
-        var request = URLRequest(url: components.url!)
+        guard let url = components.url else { throw SupabaseError.invalidResponse }
+        var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue(SupabaseConfiguration.anonKey, forHTTPHeaderField: "apikey")
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "authorization")
@@ -122,21 +132,12 @@ final class EverlyCloudChatService {
             } else {
                 contentValue = [textPart] + imageParts
             }
-            var wire: [String: Any?] = [
-                "role": message.role.rawValue,
-                "content": contentValue,
-            ]
-            if let sourceMessageID = message.sourceMessageID {
-                wire["name"] = sourceMessageID
-            }
-            return wire
+            return ["role": message.role.rawValue, "content": contentValue]
         }
     }
 
     private static func decodeError(_ response: SupabaseTransportResponse) -> SupabaseError {
-        let payload = try? JSONDecoder().decode(SupabaseErrorPayload.self, from: response.data)
-        let message = payload?.message ?? String(data: response.data, encoding: .utf8) ?? ""
-        return SupabaseError.from(rpcMessage: message, status: response.statusCode)
+        gatewayError(fromBody: String(decoding: response.data, as: UTF8.self), status: response.statusCode)
     }
 
     // MARK: - Chat / vision streaming
@@ -195,13 +196,15 @@ final class EverlyCloudChatService {
                             continuation.finish()
                             return
                         }
+                        if let envelope = try? JSONDecoder().decode(GatewayErrorEnvelope.self, from: Data(payload.utf8)) {
+                            throw Self.mapGatewayError(envelope.error, status: 502)
+                        }
                         guard let delta = Self.deltaContent(fromPayload: payload) else { continue }
                         guard !delta.isEmpty else { continue }
                         receivedText = true
                         continuation.yield(delta)
                     }
-                    guard receivedText else { throw SupabaseError.invalidResponse }
-                    continuation.finish()
+                    throw SupabaseError.invalidResponse
                 } catch is CancellationError {
                     continuation.finish(throwing: CancellationError())
                 } catch let error as SupabaseError {
@@ -231,8 +234,24 @@ final class EverlyCloudChatService {
     }
 
     private static func gatewayError(fromBody body: String, status: Int) -> SupabaseError {
-        let message = (try? JSONDecoder().decode(SupabaseErrorPayload.self, from: Data(body.utf8)))?.message ?? body
-        return SupabaseError.from(rpcMessage: message, status: status)
+        let data = Data(body.utf8)
+        let decoder = JSONDecoder()
+        let payload = (try? decoder.decode(GatewayErrorEnvelope.self, from: data))?.error
+            ?? (try? decoder.decode(SupabaseErrorPayload.self, from: data))
+        return mapGatewayError(payload, status: status)
+    }
+
+    private struct GatewayErrorEnvelope: Decodable {
+        let error: SupabaseErrorPayload
+    }
+
+    private static func mapGatewayError(_ payload: SupabaseErrorPayload?, status: Int) -> SupabaseError {
+        switch status {
+        case 402: return .insufficientCredits
+        case 409: return .duplicateRequest
+        case 413: return .requestTooLarge
+        default: return SupabaseError.from(rpcMessage: payload?.code ?? payload?.message ?? "", status: status)
+        }
     }
 
     // MARK: - Image generation

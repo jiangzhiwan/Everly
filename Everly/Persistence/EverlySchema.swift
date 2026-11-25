@@ -178,6 +178,8 @@ final class MessageRecord {
     var replacesMessageID: String?
     var createdAt: Date
     var updatedAt: Date
+    var usesParagraphBubbles: Bool?
+    var peachGiftID: Int?
 
     init(message: EverlyMessage) {
         id = message.id
@@ -188,6 +190,8 @@ final class MessageRecord {
         text = message.text
         statusRawValue = message.status.rawValue
         errorCode = message.errorCode
+        usesParagraphBubbles = message.usesParagraphBubbles
+        peachGiftID = message.peachGiftID
         attachmentIDs = message.attachmentIDs
         replacesMessageID = message.replacesMessageID
         createdAt = message.createdAt
@@ -201,6 +205,8 @@ final class MessageRecord {
         text = message.text
         statusRawValue = message.status.rawValue
         errorCode = message.errorCode
+        usesParagraphBubbles = message.usesParagraphBubbles
+        peachGiftID = message.peachGiftID
         attachmentIDs = message.attachmentIDs
         replacesMessageID = message.replacesMessageID
         updatedAt = message.updatedAt
@@ -219,7 +225,9 @@ final class MessageRecord {
             attachmentIDs: attachmentIDs,
             replacesMessageID: replacesMessageID,
             createdAt: createdAt,
-            updatedAt: updatedAt
+            updatedAt: updatedAt,
+            usesParagraphBubbles: usesParagraphBubbles,
+            peachGiftID: peachGiftID
         )
     }
 }
@@ -594,6 +602,69 @@ final class AppSettingsRecord {
     }
 }
 
+// Keep the original MessageRecord shape in V1–V19 so existing stores retain their schema checksums.
+enum LegacyMessageSchema {
+    @Model
+    final class MessageRecord {
+        @Attribute(.unique) var id: String
+        var conversationID: String
+        var senderID: String
+        var senderName: String
+        var roleRawValue: String
+        var text: String
+        var statusRawValue: String
+        var errorCode: String?
+        var attachmentIDs: [String]
+        var replacesMessageID: String?
+        var createdAt: Date
+        var updatedAt: Date
+
+        init(message: EverlyMessage) {
+            id = message.id
+            conversationID = message.conversationID
+            senderID = message.senderID
+            senderName = message.senderName
+            roleRawValue = message.role.rawValue
+            text = message.text
+            statusRawValue = message.status.rawValue
+            errorCode = message.errorCode
+            attachmentIDs = message.attachmentIDs
+            replacesMessageID = message.replacesMessageID
+            createdAt = message.createdAt
+            updatedAt = message.updatedAt
+        }
+
+        func update(with message: EverlyMessage) {
+            senderID = message.senderID
+            senderName = message.senderName
+            roleRawValue = message.role.rawValue
+            text = message.text
+            statusRawValue = message.status.rawValue
+            errorCode = message.errorCode
+            attachmentIDs = message.attachmentIDs
+            replacesMessageID = message.replacesMessageID
+            updatedAt = message.updatedAt
+        }
+
+        var domainModel: EverlyMessage {
+            EverlyMessage(
+                id: id,
+                conversationID: conversationID,
+                senderID: senderID,
+                senderName: senderName,
+                role: ChatRole(rawValue: roleRawValue) ?? .user,
+                text: text,
+                status: MessageStatus(rawValue: statusRawValue) ?? .failed,
+                errorCode: errorCode,
+                attachmentIDs: attachmentIDs,
+                replacesMessageID: replacesMessageID,
+                createdAt: createdAt,
+                updatedAt: updatedAt
+            )
+        }
+    }
+}
+
 /// Version one is intentionally explicit so later releases can migrate local data safely.
 enum EverlySchemaV1: VersionedSchema {
     static let versionIdentifier = Schema.Version(1, 0, 0)
@@ -602,7 +673,7 @@ enum EverlySchemaV1: VersionedSchema {
         [
             CharacterRecord.self,
             ConversationRecord.self,
-            MessageRecord.self,
+            LegacyMessageSchema.MessageRecord.self,
             AttachmentRecord.self,
             ConversationDigestRecord.self,
             MemoryRecord.self,
@@ -732,13 +803,100 @@ enum EverlySchemaV19: VersionedSchema {
     static var models: [any PersistentModel.Type] { EverlySchemaV18.models + [LocalPreferenceRecord.self] }
 }
 
+private enum ParagraphMessageSchema {
+    @Model
+    final class MessageRecord {
+        @Attribute(.unique) var id: String
+        var conversationID: String
+        var senderID: String
+        var senderName: String
+        var roleRawValue: String
+        var text: String
+        var statusRawValue: String
+        var errorCode: String?
+        var attachmentIDs: [String]
+        var replacesMessageID: String?
+        var createdAt: Date
+        var updatedAt: Date
+        var usesParagraphBubbles: Bool?
+
+        init(message: EverlyMessage) {
+            id = message.id
+            conversationID = message.conversationID
+            senderID = message.senderID
+            senderName = message.senderName
+            roleRawValue = message.role.rawValue
+            text = message.text
+            statusRawValue = message.status.rawValue
+            errorCode = message.errorCode
+            usesParagraphBubbles = message.usesParagraphBubbles
+            attachmentIDs = message.attachmentIDs
+            replacesMessageID = message.replacesMessageID
+            createdAt = message.createdAt
+            updatedAt = message.updatedAt
+        }
+
+        func update(with message: EverlyMessage) {
+            senderID = message.senderID
+            senderName = message.senderName
+            roleRawValue = message.role.rawValue
+            text = message.text
+            statusRawValue = message.status.rawValue
+            errorCode = message.errorCode
+            usesParagraphBubbles = message.usesParagraphBubbles
+            attachmentIDs = message.attachmentIDs
+            replacesMessageID = message.replacesMessageID
+            updatedAt = message.updatedAt
+        }
+
+        var domainModel: EverlyMessage {
+            EverlyMessage(
+                id: id,
+                conversationID: conversationID,
+                senderID: senderID,
+                senderName: senderName,
+                role: ChatRole(rawValue: roleRawValue) ?? .user,
+                text: text,
+                status: MessageStatus(rawValue: statusRawValue) ?? .failed,
+                errorCode: errorCode,
+                attachmentIDs: attachmentIDs,
+                replacesMessageID: replacesMessageID,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                usesParagraphBubbles: usesParagraphBubbles
+            )
+        }
+    }
+}
+
+enum EverlySchemaV20: VersionedSchema {
+    static let versionIdentifier = Schema.Version(20, 0, 0)
+
+    static var models: [any PersistentModel.Type] {
+        EverlySchemaV19.models.map { model in
+            model == LegacyMessageSchema.MessageRecord.self ? ParagraphMessageSchema.MessageRecord.self : model
+        }
+    }
+}
+
+enum EverlySchemaV21: VersionedSchema {
+    static let versionIdentifier = Schema.Version(21, 0, 0)
+
+    static var models: [any PersistentModel.Type] {
+        EverlySchemaV20.models.map { model in
+            model == ParagraphMessageSchema.MessageRecord.self ? MessageRecord.self : model
+        }
+    }
+}
+
 enum EverlyMigrationPlan: SchemaMigrationPlan {
     static var schemas: [any VersionedSchema.Type] {
         [
             EverlySchemaV1.self, EverlySchemaV2.self, EverlySchemaV3.self, EverlySchemaV4.self, EverlySchemaV5.self,
             EverlySchemaV6.self, EverlySchemaV7.self, EverlySchemaV8.self, EverlySchemaV9.self, EverlySchemaV10.self,
             EverlySchemaV11.self, EverlySchemaV12.self, EverlySchemaV13.self, EverlySchemaV14.self, EverlySchemaV15.self,
-            EverlySchemaV16.self, EverlySchemaV17.self, EverlySchemaV18.self, EverlySchemaV19.self
+            EverlySchemaV16.self, EverlySchemaV17.self, EverlySchemaV18.self, EverlySchemaV19.self,
+            EverlySchemaV20.self, EverlySchemaV21.self
         ]
     }
     static var stages: [MigrationStage] {
@@ -760,7 +918,9 @@ enum EverlyMigrationPlan: SchemaMigrationPlan {
             .lightweight(fromVersion: EverlySchemaV15.self, toVersion: EverlySchemaV16.self),
             .lightweight(fromVersion: EverlySchemaV16.self, toVersion: EverlySchemaV17.self),
             .lightweight(fromVersion: EverlySchemaV17.self, toVersion: EverlySchemaV18.self),
-            .lightweight(fromVersion: EverlySchemaV18.self, toVersion: EverlySchemaV19.self)
+            .lightweight(fromVersion: EverlySchemaV18.self, toVersion: EverlySchemaV19.self),
+            .lightweight(fromVersion: EverlySchemaV19.self, toVersion: EverlySchemaV20.self),
+            .lightweight(fromVersion: EverlySchemaV20.self, toVersion: EverlySchemaV21.self)
         ]
     }
 }
@@ -770,7 +930,7 @@ enum EverlyModelContainerFactory {
         isStoredInMemoryOnly: Bool = false,
         storage: EverlyStorageLocation? = nil
     ) throws -> ModelContainer {
-        let schema = Schema(versionedSchema: EverlySchemaV19.self)
+        let schema = Schema(versionedSchema: EverlySchemaV21.self)
         let configuration: ModelConfiguration
         if isStoredInMemoryOnly {
             configuration = ModelConfiguration("Everly", schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)

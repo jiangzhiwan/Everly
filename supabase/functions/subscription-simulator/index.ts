@@ -48,6 +48,20 @@ Deno.serve(async (request) => {
       return json(200, result);
     }
 
+    if (action === "peach_coin_checkout") {
+      if (typeof body.event_key !== "string" || !body.event_key.trim()) {
+        return json(400, { message: "invalid_event_key" });
+      }
+      const productCode = typeof body.product_code === "string" ? body.product_code.trim().toLowerCase() : "";
+      if (!productCode) return json(400, { message: "invalid_checkout_product" });
+      const result = await serviceRPC("admin_settle_peach_coin_checkout", {
+        p_user_id: user.id,
+        p_product_code: productCode,
+        p_event_key: eventKey,
+      });
+      return json(200, result);
+    }
+
     const allowedActions = new Set([
       "activate",
       "upgrade",

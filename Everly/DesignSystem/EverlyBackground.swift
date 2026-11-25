@@ -38,10 +38,19 @@ private struct EverlyPageTopInsetKey: EnvironmentKey {
     static let defaultValue: CGFloat = 0
 }
 
+private struct EverlyPageBottomInsetKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
 extension EnvironmentValues {
     var everlyPageTopInset: CGFloat {
         get { self[EverlyPageTopInsetKey.self] }
         set { self[EverlyPageTopInsetKey.self] = newValue }
+    }
+
+    var everlyPageBottomInset: CGFloat {
+        get { self[EverlyPageBottomInsetKey.self] }
+        set { self[EverlyPageBottomInsetKey.self] = newValue }
     }
 }
 
@@ -183,6 +192,9 @@ struct EverlyBackground: View {
 /// The warm gray-to-coral artwork visible beneath the open drawer.
 struct EverlyDrawerBackground: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    var isVisible = false
     private let sparkles: [(CGFloat, CGFloat, CGFloat)] = [
         (0.05, 0.51, 2), (0.28, 0.54, 2), (0.41, 0.51, 2), (0.20, 0.57, 3),
         (0.10, 0.61, 3), (0.28, 0.66, 3), (0.44, 0.77, 2), (0.19, 0.87, 3),
@@ -236,17 +248,40 @@ struct EverlyDrawerBackground: View {
                         .position(x: proxy.size.width * dot.0, y: proxy.size.height * dot.1)
                 }
 
-                ForEach(Array(sparkles.enumerated()), id: \.offset) { _, sparkle in
-                    Circle()
-                        .fill(.white.opacity(0.68))
-                        .frame(width: sparkle.2, height: sparkle.2)
-                        .position(x: proxy.size.width * sparkle.0, y: proxy.size.height * sparkle.1)
-                        .shadow(color: .white.opacity(0.82), radius: sparkle.2 * 1.4)
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !isVisible || reduceMotion || scenePhase != .active)) { timeline in
+                    Canvas { context, size in
+                        let time = reduceMotion ? nil : timeline.date.timeIntervalSinceReferenceDate
+                        for (index, sparkle) in sparkles.enumerated() {
+                            let drift = time.map { sparkleDrift(index: index, time: $0) } ?? .zero
+                            let center = CGPoint(x: size.width * sparkle.0 + drift.width,
+                                                 y: size.height * sparkle.1 + drift.height)
+                            let radius = sparkle.2 * 2.3
+                            let halo = CGRect(x: center.x - radius, y: center.y - radius,
+                                              width: radius * 2, height: radius * 2)
+                            context.fill(Path(ellipseIn: halo), with: .radialGradient(
+                                Gradient(colors: [.white.opacity(0.36), .clear]),
+                                center: center, startRadius: 0, endRadius: radius
+                            ))
+                            let diameter = sparkle.2
+                            let core = CGRect(x: center.x - diameter / 2, y: center.y - diameter / 2,
+                                              width: diameter, height: diameter)
+                            context.fill(Path(ellipseIn: core), with: .color(.white.opacity(0.68)))
+                        }
+                    }
                 }
             }
-            .drawingGroup()
         }
         .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func sparkleDrift(index: Int, time: TimeInterval) -> CGSize {
+        let seed = Double(index + 1)
+        let horizontal = sin(time * (0.24 + seed.truncatingRemainder(dividingBy: 7) * 0.035) + seed * 2.39)
+        let vertical = sin(time * (0.31 + seed.truncatingRemainder(dividingBy: 5) * 0.049) + seed * 1.71)
+        // Two frequencies on each axis keep the dots from tracing the same loop.
+        return CGSize(width: horizontal * 3.4 + sin(time * 0.137 + seed * 3.13) * 1.2,
+                      height: vertical * 3.0 + sin(time * 0.173 + seed * 2.57) * 1.3)
     }
 }
 
@@ -278,9 +313,12 @@ private struct EverlyContentBottomKey: PreferenceKey {
 
 private struct EverlyPageBackgroundModifier: ViewModifier {
     @Environment(\.everlyPageTopInset) private var topInset
+    @Environment(\.everlyPageBottomInset) private var bottomInset
     @Environment(\.everlyDrawerTransform) private var transform
     var usesArtwork = true
     var palette: EverlyBackgroundPalette = .standard
+    var chatWallpaper: CharacterAppearance.Wallpaper = .standard
+    var respectsBottomInset = false
     /// Manually measured keyboard overlap with the content bottom. The page
     /// opts out of system keyboard avoidance entirely because the child-level
     /// `.ignoresSafeArea(.keyboard)` is unreliable for the taller password
@@ -307,7 +345,8 @@ private struct EverlyPageBackgroundModifier: ViewModifier {
             // Use the actual window safe-area height captured by the shell.
             // safeAreaPadding is zero here because the shell is full-screen.
             .padding(.top, topInset)
-            .padding(.bottom, keyboardOverlap)
+            // The keyboard already covers the home-indicator area when shown.
+            .padding(.bottom, max(keyboardOverlap, respectsBottomInset ? bottomInset : 0))
             // Measure the entire page frame, including the padding. Its bottom
             // does not shift when the keyboard padding changes.
             .background {
@@ -325,7 +364,12 @@ private struct EverlyPageBackgroundModifier: ViewModifier {
             }
             .background {
                 ZStack {
-                    if usesArtwork {
+                    if chatWallpaper != .standard {
+                        CharacterChatWallpaper(style: chatWallpaper)
+                            .offset(transform.inverseOffset)
+                            .rotationEffect(transform.inverseRotation, anchor: .topLeading)
+                            .scaleEffect(transform.inverseScale, anchor: .topLeading)
+                    } else if usesArtwork {
                         // The artwork counteracts the page's 2D drawer transform
                         // so the decorative strokes stay visually stable while the
                         // page translates, rotates and scales during the drawer.
@@ -445,8 +489,14 @@ extension EnvironmentValues {
 }
 
 extension View {
-    func everlyPageBackground(usesArtwork: Bool = true, palette: EverlyBackgroundPalette = .standard) -> some View {
-        modifier(EverlyPageBackgroundModifier(usesArtwork: usesArtwork, palette: palette))
+    func everlyPageBackground(
+        usesArtwork: Bool = true, palette: EverlyBackgroundPalette = .standard,
+        chatWallpaper: CharacterAppearance.Wallpaper = .standard, respectsBottomInset: Bool = false
+    ) -> some View {
+        modifier(EverlyPageBackgroundModifier(
+            usesArtwork: usesArtwork, palette: palette, chatWallpaper: chatWallpaper,
+            respectsBottomInset: respectsBottomInset
+        ))
     }
 
     func everlyMainPageBackground() -> some View {

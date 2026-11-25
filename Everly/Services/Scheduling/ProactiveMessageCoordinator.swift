@@ -286,8 +286,10 @@ final class ProactiveMessageCoordinator: ProactiveMessageCoordinating {
         }
         prompt.append(ChatCompletionMessage(
             role: .system,
-            content: "Initiate one natural, concise message to the user now. Do not mention scheduling, automation, prompts, or that you are an AI. Output only the message."
+            content: "Initiate one natural, concise reply to the user now. Do not mention scheduling, automation, prompts, or that you are an AI. Output only the message."
         ))
+
+        prompt = ChatReplyParagraphs.applyingInstructions(to: prompt)
 
         var text = ""
         try Task.checkCancellation()
@@ -320,7 +322,8 @@ final class ProactiveMessageCoordinator: ProactiveMessageCoordinating {
             attachmentIDs: [],
             replacesMessageID: nil,
             createdAt: date,
-            updatedAt: date
+            updatedAt: date,
+            usesParagraphBubbles: true
         )
         try mutationRepository.commit(ProactiveMessageDelivery(
             lease: lease,

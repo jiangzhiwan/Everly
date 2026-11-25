@@ -27,6 +27,7 @@ final class AutomationBudget {
     private let calendar: @MainActor () -> Calendar
     private var pass: ForegroundPass?
     private var activePermit: UUID?
+    var hasSubscriptionAccess: @MainActor (Work) -> Bool = { _ in true }
     var hasInteractiveWork: @MainActor () -> Bool = { false }
 
     init(
@@ -94,7 +95,7 @@ final class AutomationBudget {
     }
 
     private func allows(_ work: Work, at date: Date, policy: AutomationPreferences) -> Bool {
-        guard !hasInteractiveWork(), policy.allowsWork(at: date, calendar: calendar()) else { return false }
+        guard hasSubscriptionAccess(work), !hasInteractiveWork(), policy.allowsWork(at: date, calendar: calendar()) else { return false }
         switch work {
         case .proactiveMessage: return policy.proactiveMessagesEnabled
         case .momentPost, .momentInteraction: return policy.automaticMomentsEnabled

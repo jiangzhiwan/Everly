@@ -5,6 +5,7 @@ struct UserAvatarView: View {
     let data: Data?
     let shortName: String
     var size: CGFloat = 72
+    var avatarFrame: AccountAppearance.AvatarFrame = .standard
 
     var body: some View {
         Group {
@@ -25,6 +26,7 @@ struct UserAvatarView: View {
             }
         }
         .frame(width: size, height: size)
+        .overlay { UserAvatarFrameOverlay(style: avatarFrame, size: size) }
         .accessibilityHidden(true)
     }
 }

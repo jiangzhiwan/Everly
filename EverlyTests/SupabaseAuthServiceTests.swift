@@ -37,6 +37,23 @@ final class SupabaseAuthServiceTests: XCTestCase {
         SupabaseAuthService(transport: transport)
     }
 
+    func testPeachCoinCheckoutPreservesEventKeyOnRetry() async throws {
+        let receipt = SupabaseTransportResponse(data: jsonData(["balance": 30]), statusCode: 200)
+        let transport = StubAuthTransport(responses: [receipt, receipt])
+        let service = SupabaseAccountService(transport: transport)
+        for _ in 0..<2 {
+            let balance = try await service.buyPeachCoinPack(productCode: "peach-coins-30", eventKey: "same-operation", accessToken: "fixture")
+            XCTAssertEqual(balance, 30)
+        }
+        XCTAssertEqual(transport.calls.count, 2)
+        for call in transport.calls {
+            let body = try XCTUnwrap(call.body)
+            let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: String])
+            XCTAssertEqual(payload["action"], "peach_coin_checkout")
+            XCTAssertEqual(payload["event_key"], "same-operation")
+        }
+    }
+
     // MARK: - Error payload decoding
 
     func testGoTrueErrorShapeMapsByErrorCode() async {

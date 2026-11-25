@@ -21,12 +21,16 @@ private enum ConversationOrder: String, CaseIterable, Identifiable {
 
 struct MessagesFeatureView: View {
     @Bindable var viewModel: AppShellViewModel
+    let tier: SubscriptionTier
+    let userAvatarFrame: AccountAppearance.AvatarFrame
     @Environment(\.everlyBackGestureProgress) private var backProgress
     @Environment(\.everlyBackGestureWidth) private var backWidth
     @State private var searchText = ""
     @State private var filter: ConversationFilter = .all
     @State private var order: ConversationOrder = .recent
     @State private var deletingConversation: ConversationSummary?
+
+    @State private var giftRecipient: String?
 
     var body: some View {
         ZStack {
@@ -53,7 +57,14 @@ struct MessagesFeatureView: View {
                         relationshipAnniversary: growth?.anniversary,
                         sharedExperiences: growth?.experiences.filter { $0.source.conversationID == conversationID } ?? [],
                         availableParticipants: viewModel.people,
-                        groupSettings: viewModel.groupSettings(for: conversationID),
+                        groupSettings: SubscriptionFeature.groupChat.isAvailable(to: tier)
+                            ? viewModel.groupSettings(for: conversationID) : nil,
+                        isGroupReadOnly: conversation.kind == .group && !SubscriptionFeature.groupChat.isAvailable(to: tier),
+                        canStartVoiceCall: SubscriptionFeature.voiceCall.isAvailable(to: tier),
+                        wallpaper: direct.map {
+                            viewModel.characterAppearance.appearance(for: $0.id).visible(to: tier).wallpaper
+                        } ?? .standard,
+                        onOpenPlans: viewModel.openSubscriptionPlans,
                         messages: focus == nil ? viewModel.messages(for: conversationID) : viewModel.focusedMessages,
                         focusedMessageID: focus?.messageID,
                         onShowLatest: { viewModel.openConversation(id: conversationID) },
@@ -69,13 +80,16 @@ struct MessagesFeatureView: View {
                         playingAudioAttachmentID: viewModel.messagesFeature.playingAudioAttachmentID,
                         showsTranscription: viewModel.profileFeature.settings.showsTranscription,
                         displayPreferences: viewModel.displaySettingsFeature.preferences,
-                        currentUserAvatarData: viewModel.profileFeature.avatarData,
+                        currentUserAvatarData: viewModel.currentUserAvatarData,
+                        userAvatarFrame: userAvatarFrame,
                         onBack: viewModel.popMessageRoute,
                         onOpenRelationship: direct.map { _ in
                             { viewModel.openChatRelationship(conversationID: conversationID) }
                         },
                         onStartVoiceCall: direct.map { _ in
-                            { viewModel.startVoiceCall(conversationID: conversationID) }
+                            SubscriptionFeature.voiceCall.isAvailable(to: tier)
+                                ? { viewModel.startVoiceCall(conversationID: conversationID) }
+                                : viewModel.openSubscriptionPlans
                         },
                         onSend: { text, images, forceImageGeneration in
                             await viewModel.sendMessage(
@@ -85,6 +99,8 @@ struct MessagesFeatureView: View {
                                 to: conversationID
                             )
                         },
+                        onOpenGifts: direct.map { person in { giftRecipient = person.id } },
+                        isGiftPagePresented: giftRecipient != nil,
                         onSendEvent: { event, title, images in
                             try await viewModel.messagesFeature.sendChatEvent(
                                 event, title: title, images: images, conversationID: conversationID,
@@ -129,9 +145,9 @@ struct MessagesFeatureView: View {
                         onSaveKeepsake: { messageID in
                             viewModel.saveChatKeepsake(.init(conversationID: conversationID, messageID: messageID))
                         },
-                        onPrepareExcerpt: { messageID in
+                        onPrepareExcerpt: SubscriptionFeature.groupChat.isAvailable(to: tier) ? { messageID in
                             viewModel.prepareChatExcerpt(.init(conversationID: conversationID, messageID: messageID))
-                        },
+                        } : nil,
                         onPublishExcerpt: viewModel.publishChatExcerpt,
                         onEditAndResend: { messageID, text in
                             viewModel.editAndResendMessage(messageID, text: text, conversationID: conversationID)
@@ -150,6 +166,20 @@ struct MessagesFeatureView: View {
                             viewModel.messagesFeature.clearVoiceError(conversationID: conversationID)
                         }
                     )
+                    .everlySecondaryPage(isPresented: Binding(
+                        get: { giftRecipient != nil }, set: { if !$0 { giftRecipient = nil } }
+                    )) {
+                        if let recipient = giftRecipient {
+                            PeachGiftView(store: viewModel.accountSession, recipientID: recipient) { gift in
+                                try await viewModel.accountSession.sendPeachGift(recipient, item: gift.id) { operation in
+                                    try viewModel.messagesFeature.sendMessage(
+                                        AppLocalization.format("送出礼物：%@ · %@", AppLocalization.string(gift.name), AppLocalization.string(gift.note)),
+                                        conversationID: conversationID, user: viewModel.currentUser, stableMessageID: operation.uuidString, peachGiftID: gift.id
+                                    )
+                                }
+                            }
+                        }
+                    }
                     .id(route)
                     .offset(x: destinationOffset)
                     .transition(EverlyNavigationTransition.secondaryPage)
@@ -163,18 +193,17 @@ struct MessagesFeatureView: View {
                 }
             }
         }
-        .confirmationDialog(
+        .everlyDialog(
             "删除会话？",
-            isPresented: deletingConversationBinding,
-            titleVisibility: .visible
+            isPresented: deletingConversationBinding
         ) {
-            Button("删除会话", role: .destructive) {
+            EverlyDialogAction("删除会话", role: .destructive) {
                 if let conversation = deletingConversation {
                     viewModel.deleteConversation(conversation.id)
                 }
                 deletingConversation = nil
             }
-            Button("取消", role: .cancel) { deletingConversation = nil }
+            EverlyDialogAction("取消", role: .cancel) { deletingConversation = nil }
         } message: {
             Text("会话和其中的消息会从本机删除，相关记忆会失效。")
         }
@@ -297,14 +326,6 @@ struct MessagesFeatureView: View {
                         }
                         .accessibilityIdentifier("conversation.\(conversation.id)")
                     }
-                }
-                if viewModel.needsChatModelConfiguration {
-                    EverlyButton(role: .quiet, action: {
-                        viewModel.openPersonalArea(.settings, route: .modelServices)
-                    }) {
-                        Label("配置对话模型", systemImage: "cpu")
-                    }
-                    .accessibilityIdentifier("messages.configureChatModel")
                 }
             }
             .padding(EverlyMetrics.pagePadding)

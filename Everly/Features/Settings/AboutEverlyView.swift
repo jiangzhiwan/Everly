@@ -59,20 +59,21 @@ struct AboutEverlyView: View {
             }
         }
         .task { await issues.load() }
-        .confirmationDialog("选择问题类别", isPresented: $showCategories, titleVisibility: .visible) {
+        .everlyDialog("选择问题类别", isPresented: $showCategories) {
             ForEach(LocalIssueRecorder.Category.allCases) { category in
-                Button(category.title) { Task { await issues.save(category) } }
+                EverlyDialogAction(category.title) { Task { await issues.save(category) } }
             }
+            EverlyDialogAction("取消", role: .cancel) {}
         }
-        .alert("清除问题记录？", isPresented: $confirmClear) {
-            Button("删除", role: .destructive) { Task { await issues.clear() } }
-            Button("取消", role: .cancel) {}
+        .everlyDialog("清除问题记录？", isPresented: $confirmClear) {
+            EverlyDialogAction("删除", role: .destructive) { Task { await issues.clear() } }
+            EverlyDialogAction("取消", role: .cancel) {}
         }
-        .alert("无法完成操作", isPresented: Binding(
+        .everlyDialog("无法完成操作", isPresented: Binding(
             get: { issues.errorMessage != nil },
             set: { if !$0 { issues.dismissError() } }
         )) {
-            Button("好", action: issues.dismissError)
+            EverlyDialogAction("好", action: issues.dismissError)
         } message: {
             Text(issues.errorMessage ?? "")
         }

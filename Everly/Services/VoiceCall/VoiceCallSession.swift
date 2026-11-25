@@ -35,6 +35,7 @@ final class VoiceCallSession {
     private var latestTurnID: UUID?
     private var isCollecting = false
     private var pending: PendingTurn?
+    private var onConnected: ((UUID) -> Void)?
     private var turns: (any VoiceCallTurns)?
     private let logger = SafeLogger(category: "VoiceCall")
 
@@ -51,11 +52,12 @@ final class VoiceCallSession {
     }
 
     @discardableResult
-    func start(turns: any VoiceCallTurns) -> Bool {
+    func start(turns: any VoiceCallTurns, onConnected: ((UUID) -> Void)? = nil) -> Bool {
         guard sessionID == nil, isApplicationActive else { return false }
         let id = UUID()
         sessionID = id
         self.turns = turns
+        self.onConnected = onConnected
         phase = .preparing
         speakerEnabled = false
         preparationTask = Task { [weak self, authorization] in
@@ -90,6 +92,8 @@ final class VoiceCallSession {
         do {
             let input = try audio.start()
             phase = .listening
+            onConnected?(id)
+            onConnected = nil
             captureTask = Task { [weak self] in
                 guard let self else { return }
                 do {
@@ -200,6 +204,7 @@ final class VoiceCallSession {
         isCollecting = false
         pending = nil
         turns = nil
+        onConnected = nil
         preparationTask?.cancel()
         preparationTask = nil
         captureTask?.cancel()

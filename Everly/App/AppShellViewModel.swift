@@ -21,6 +21,7 @@ final class AppShellViewModel {
     var profilePath: [ProfileRoute] = []
     private(set) var loadState: FeatureLoadState = .idle
     var presentedError: String?
+    let companionAlarms: CompanionAlarmModel
     let keepsakesFeature: KeepsakesFeatureViewModel
     private(set) var lifeActivityTitles: [String: String] = [:]
 
@@ -43,6 +44,7 @@ final class AppShellViewModel {
     let characterSocialFeature: CharacterSocialViewModel
     /// Cloud account (login, credits, subscription, billing gateway).
     let accountSession: AccountSessionStore
+    let characterAppearance = CharacterAppearanceStore()
 
     // Repositories keep a context, while the composition root owns its container.
     // Retaining the root keeps the SwiftData stack alive for the app lifetime.
@@ -61,6 +63,7 @@ final class AppShellViewModel {
 
     init(dependencies: AppDependencies) {
         self.dependencies = dependencies
+        companionAlarms = CompanionAlarmModel(dependencies: dependencies)
         voiceCall = VoiceCallSession(
             authorization: dependencies.microphoneAccessAuthorizer, audio: dependencies.voiceCallAudio
         )
@@ -79,6 +82,7 @@ final class AppShellViewModel {
             modelConfigurationRepository: dependencies.modelConfigurationRepository,
             chatClient: dependencies.chatCompletion,
             imageGenerator: dependencies.imageGenerator,
+            cloudAI: dependencies.accountSession,
             imageService: dependencies.chatImageService,
             audioService: dependencies.chatAudioService,
             documentAttachmentRepository: dependencies.documentAttachmentRepository,
@@ -91,6 +95,17 @@ final class AppShellViewModel {
             lifeContextProvider: dependencies.lifeContextProvider,
             logger: SafeLogger(category: "ConversationInsights")
         )
+        messagesFeature.onCompletedReply = { [weak account = dependencies.accountSession] id, companionID in
+            account?.recordCompanionInteraction(id: id, kind: "chat", companionID: companionID)
+        }
+        if let relationships = dependencies.confirmedRelationshipRepository as? SwiftDataConfirmedRelationshipRepository {
+            relationships.onConfirmedMilestone = { [weak account = dependencies.accountSession] event in
+                guard let stage = event.relationshipKind else { return }
+                account?.recordCompanionInteraction(
+                    id: event.id.uuidString, kind: "relationship", companionID: event.characterID, stage: stage.rawValue
+                )
+            }
+        }
         let messages = messagesFeature
         relationshipsFeature = RelationshipsFeatureViewModel(
             characterRepository: dependencies.characterRepository,
@@ -152,6 +167,11 @@ final class AppShellViewModel {
             groups: dependencies.socialGroupRepository
         )
         accountSession = dependencies.accountSession
+        let hasGroupChatAccess: @MainActor () -> Bool = { [weak account = dependencies.accountSession] in
+            SubscriptionFeature.groupChat.isAvailable(to: account?.effectiveTier ?? .free)
+        }
+        messagesFeature.hasGroupChatAccess = hasGroupChatAccess
+        characterSocialFeature.hasGroupChatAccess = hasGroupChatAccess
         automationSettingsFeature.onChange = { [weak self] in self?.cancelAutomaticWork() }
         messagesFeature.onInteractiveWorkStart = { [weak self] in self?.cancelAutomaticWork() }
         characterManagementFeature.onInteractiveWorkStart = { [weak self] in self?.cancelAutomaticWork() }
@@ -166,14 +186,18 @@ final class AppShellViewModel {
 
     var conversations: [ConversationSummary] { messagesFeature.conversations }
     var likedMomentIDs: Set<String> { momentsFeature.likedMomentIDs }
-    var currentUser: PersonSummary { profileFeature.currentUser }
+    var personalProfileForDisplay: EverlyUserProfile {
+        var profile = profileFeature.profile
+        if accountSession.isAuthenticated { profile.nickname = accountSession.cloudNickname }
+        return profile
+    }
+    var currentUser: PersonSummary { DomainPresentationMapper.currentUser(from: personalProfileForDisplay) }
+    var currentUserAvatarData: Data? {
+        accountSession.isAuthenticated ? accountSession.visibleCloudAvatarData : profileFeature.avatarData
+    }
     var people: [PersonSummary] { relationshipsFeature.people }
     var moments: [MomentSummary] { momentsFeature.moments }
     var savedMomentCount: Int { momentsFeature.bookmarkedMomentIDs.count }
-    var needsChatModelConfiguration: Bool {
-        modelServicesFeature.loadState == .loaded && !modelServicesFeature.hasUsableChatConfiguration
-    }
-
     var isPresentingSecondaryPage: Bool {
         switch selectedSection {
         case .messages:
@@ -232,6 +256,7 @@ final class AppShellViewModel {
 
     func applicationDidBecomeInactive(at date: Date = .now) {
         dependencies.automationPreferencesStore.markInactive(at: date)
+        companionAlarms.suspend()
         voiceCall.setApplicationActive(false)
         didStartForegroundPass = false
         cancelMutableTasks()
@@ -254,6 +279,7 @@ final class AppShellViewModel {
     }
 
     func applicationDidBecomeActive(at date: Date = .now) async {
+        companionAlarms.resume()
         voiceCall.setApplicationActive(true)
         await recoverPendingMediaTransactions()
         guard didRecoverMedia, !backupRestoreFeature.isRestoring, voiceCallTitle == nil,
@@ -342,6 +368,7 @@ final class AppShellViewModel {
         selectedSection = section
         isSidebarPresented = false
         if section == .messages { refreshVisibleChatGrowth() }
+        if section == .keepsakes { keepsakesFeature.load() }
     }
 
     func openPersonalArea(_ area: RootSection, route: ProfileRoute? = nil) {
@@ -360,6 +387,7 @@ final class AppShellViewModel {
     // MARK: - Cloud account
 
     func prepareForSignOut() {
+        companionAlarms.suspend()
         activeSheet = nil
         dismissVoiceCall()
         cancelMutableTasks()
@@ -468,8 +496,31 @@ final class AppShellViewModel {
             let conversationID = try messagesFeature.createGroup(participants: participants)
             openConversation(id: conversationID)
         } catch {
-            presentedError = EverlyError.persistenceFailed.localizedDescription
+            presentedError = userMessage(for: error)
         }
+    }
+
+    func subscriptionTierDidChange(from previous: SubscriptionTier, to current: SubscriptionTier) {
+        if SubscriptionFeature.voiceCall.isAvailable(to: previous), !SubscriptionFeature.voiceCall.isAvailable(to: current) {
+            dismissVoiceCall()
+            dependencies.proactiveMessageCoordinator.cancel()
+        }
+        if SubscriptionFeature.groupChat.isAvailable(to: previous), !SubscriptionFeature.groupChat.isAvailable(to: current) {
+            dependencies.momentAutomationCoordinator.cancel()
+            for conversation in conversations where conversation.kind == .group {
+                messagesFeature.cancelConversationTasks(conversationID: conversation.id)
+            }
+            if case let .conversation(id) = messagePath.last, conversation(id: id)?.kind == .group {
+                microphoneRequestID = nil
+                voiceSubmissionID = nil
+                cancelVoiceRecording()
+            }
+        }
+    }
+
+    func openSubscriptionPlans() {
+        activeSheet = nil
+        openPersonalArea(.profile, route: .subscriptionPlans)
     }
 
     func openSocialGroup(id: String) {
@@ -632,6 +683,7 @@ final class AppShellViewModel {
     func publishChatExcerpt(
         _ draft: ChatExcerptDraft, destination: ChatExcerptDraft.Destination, text: String
     ) throws {
+        try messagesFeature.requireConversationWriteAccess(destination.id)
         try messagesFeature.prepareHistory(conversationID: destination.id)
         let published = try dependencies.chatExcerptRepository.publish(
             draft: draft, destination: destination, excerpt: text, userName: currentUser.name
@@ -709,6 +761,12 @@ final class AppShellViewModel {
     }
 
     func startVoiceRecording(conversationID: String) async -> Bool {
+        do {
+            try messagesFeature.requireConversationWriteAccess(conversationID)
+        } catch {
+            presentedError = userMessage(for: error)
+            return false
+        }
         let requestID = UUID()
         microphoneRequestID = requestID
         let result = await dependencies.microphoneAccessAuthorizer.requestAccess()
@@ -718,6 +776,7 @@ final class AppShellViewModel {
             return false
         }
         microphoneRequestID = nil
+        guard (try? messagesFeature.requireConversationWriteAccess(conversationID)) != nil else { return false }
         guard result == .granted else {
             presentedError = EverlyError.microphonePermissionDenied.localizedDescription
             return false
@@ -774,11 +833,22 @@ final class AppShellViewModel {
               case .conversation(conversationID) = messagePath.last,
               let conversation = conversation(id: conversationID), conversation.kind == .direct,
               messagesFeature.voiceRecordingState == .idle else { return }
+        guard SubscriptionFeature.voiceCall.isAvailable(to: accountSession.effectiveTier) else {
+            presentedError = SubscriptionFeature.voiceCall.localizedDescription
+            return
+        }
         cancelMutableTasks()
         messagesFeature.stopAudioPlayback()
         guard voiceCall.start(turns: VoiceCallConversationTurns(
-            conversationID: conversationID, user: currentUser, feature: messagesFeature
-        )) else { return }
+            conversationID: conversationID, user: currentUser, feature: messagesFeature,
+            hasCallAccess: { [weak accountSession] in
+                SubscriptionFeature.voiceCall.isAvailable(to: accountSession?.effectiveTier ?? .free)
+            }
+        ), onConnected: { [weak accountSession] id in
+            accountSession?.recordCompanionInteraction(
+                id: id.uuidString, kind: "call", companionID: conversation.participantIDs.first
+            )
+        }) else { return }
         voiceCallTitle = conversation.title
     }
 

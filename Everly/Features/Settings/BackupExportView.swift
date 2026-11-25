@@ -3,7 +3,7 @@ import UIKit
 
 struct BackupExportView: View {
     let viewModel: BackupExportViewModel
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.everlyClosePage) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var password = ""
     @State private var confirmation = ""
@@ -56,11 +56,11 @@ struct BackupExportView: View {
                 BackupActivitySheet(file: export.url) { viewModel.dismissExport() }
             }
         }
-        .alert("无法完成操作", isPresented: Binding(
+        .everlyDialog("无法完成操作", isPresented: Binding(
             get: { viewModel.errorMessage != nil },
             set: { if !$0 { viewModel.clearError() } }
         )) {
-            Button("好", action: viewModel.clearError)
+            EverlyDialogAction("好", action: viewModel.clearError)
         } message: {
             Text(viewModel.errorMessage ?? "")
         }
